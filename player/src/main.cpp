@@ -32,7 +32,9 @@
 //   --ui-scale X        масштаб интерфейса (по умолчанию на телефоне — по плотности экрана, иначе 1)
 //   --virtual-gamepad   экранный геймпад, как на телефоне (окно — экран высотой 66 мм; мышь — палец)
 //   --device DEVICE     последнее устройство с запуска и устройство нажатий --press (M16b): keyboard (по умолчанию),
-//                       gamepad или touch (экранный геймпад) — от него зависит, например, сетка букв при вводе имени
+//                       gamepad или touch (экранный геймпад) — от него зависит, например, сетка букв при вводе имени;
+//                       gamepad:xbox, gamepad:ps, gamepad:nintendo, gamepad:generic — геймпад с этими значками
+//                       подсказок (M16e), как подключённый геймпад такого типа
 //   --screen-keyboard P экранная клавиатура телефона на компьютере (M16b, проверки раскладки): пока идёт набор текста
 //                       с клавиатурой, нижние P процентов окна закрывает её заглушка
 //   --new-game          сразу новая игра, без титула (автоматические проверки)
@@ -97,6 +99,7 @@
 #include <rccfrg/gameplay/map_scene.hpp>
 #include <rccfrg/gameplay/party.hpp>
 #include <rccfrg/gameplay/state_hash.hpp>
+#include <rccfrg/input/gamepad.hpp>
 #include <rccfrg/input/input.hpp>
 #include <rccfrg/render/renderer.hpp>
 #include <rccfrg/render/resources.hpp>
@@ -105,6 +108,7 @@
 #include <rccfrg/scene/scene_manager.hpp>
 #include <rccfrg/script/expression_engine.hpp>
 #include <rccfrg/script/script_engine.hpp>
+#include <rccfrg/ui/button_prompts.hpp>
 #include <rccfrg/ui/message_window.hpp>
 #include <rccfrg/ui/screens.hpp>
 #include <rccfrg/ui/ui_kit.hpp>
@@ -179,6 +183,7 @@ struct Options {
     bool showDebug = false;
     bool virtualGamepad = false;
     std::optional<input::Device> device; // --device: последнее устройство и устройство нажатий --press (M16b)
+    std::optional<input::GamepadFamily> gamepadFamily; // --device gamepad:ps…: семейство значков геймпада (M16e)
     double screenKeyboard = 0.0; // --screen-keyboard: заглушка экранной клавиатуры, проценты высоты окна (M16b)
     double uiScale = 0.0; // 0 — по умолчанию
     bool newGame = false;
@@ -403,10 +408,17 @@ Options parseOptions(int argc, char** argv) {
                 options.device = input::Device::Keyboard;
             } else if (device == "gamepad") {
                 options.device = input::Device::Gamepad;
+            } else if (device.starts_with("gamepad:") && input::gamepadFamilyFromName(device.substr(8))) {
+                // Геймпад семейства (M16e): значки подсказок — его, как у подключённого геймпада этого типа.
+                options.device = input::Device::Gamepad;
+                options.gamepadFamily = input::gamepadFamilyFromName(device.substr(8));
             } else if (device == "touch") {
                 options.device = input::Device::Touch;
             } else {
-                RCCFRG_LOG_WARN("player", "--device: нужно keyboard, gamepad или touch, а не «%s»", argv[i]);
+                RCCFRG_LOG_WARN("player",
+                                "--device: нужно keyboard, gamepad, gamepad:xbox, gamepad:ps, gamepad:nintendo, "
+                                "gamepad:generic или touch, а не «%s»",
+                                argv[i]);
             }
         } else if (arg == "--screen-keyboard" && hasValue) {
             options.screenKeyboard = std::clamp(std::strtod(argv[++i], nullptr), 0.0, 90.0);
@@ -1173,7 +1185,11 @@ int main(int argc, char** argv) {
     if (options.device) {
         input.setLastDevice(*options.device);
     }
+    if (options.gamepadFamily) {
+        input.setLastGamepadType(input::gamepadTypeFor(*options.gamepadFamily));
+    }
     input.setWindow(window->handle()); // ввод текста и окно кандидатов IME (M16a)
+    input.openPhoneVibrator(); // вибромотор телефона (M16e, Android): вибрация, когда играют экранным геймпадом
 
     const data::FilterMode filterMode = options.filter.value_or(game.value->project.filter);
     const bool pixelArt = filterMode == data::FilterMode::PixelArt;
@@ -1362,6 +1378,33 @@ int main(int argc, char** argv) {
                                        soundPath(project.sounds.cancel), soundPath(system.sounds.error),
                                        soundPath(system.sounds.buy), soundPath(system.sounds.use),
                                        soundPath(system.sounds.equip)}};
+    // Значки кнопок и строка подсказок (M16e): живут меньше рендерера — текстура значков его. Свой лист проекта
+    // ("buttonPrompts") заменяет значки движка в занятых клетках; действия плагинов — по действиям раскладки.
+    ui::ButtonPrompts prompts;
+    prompts.setActionLookup([&gameActions](std::string_view name) { return gameplay::findAction(gameActions, name); });
+    core::Handle<render::Texture> promptSheet;
+    const auto loadPromptSheet = [&] {
+        prompts.setSheet({}, 0, {});
+        promptSheet = {};
+        const data::ProjectDef::ButtonPromptSheet& sheet = project.buttonPrompts;
+        if (sheet.image.empty()) {
+            return;
+        }
+        const auto bytes = core::readFile(gameData.paths.resolve(sheet.image));
+        const std::optional<render::Image> image = bytes ? render::decodePng(*bytes) : std::nullopt;
+        promptSheet = loadUiTexture(registry, gameData.paths, sheet.image);
+        if (!image || !promptSheet.ready()) {
+            RCCFRG_LOG_WARN("ui", "Лист значков кнопок %s не прочитался — значки движка", sheet.image.c_str());
+            return;
+        }
+        std::vector<std::uint8_t> filled = ui::promptSheetFilled(*image, sheet.cell);
+        const auto count = std::count(filled.begin(), filled.end(), std::uint8_t{1});
+        prompts.setSheet(*promptSheet.get(), sheet.cell, std::move(filled));
+        RCCFRG_LOG_INFO("ui", "Значки кнопок: свой лист %s, клетка %d, своих значков %d", sheet.image.c_str(),
+                        sheet.cell, static_cast<int>(count));
+    };
+    loadPromptSheet();
+    uiContext.prompts = &prompts;
     // Экранная клавиатура (M16b): на телефоне; на компьютере — заглушка с --screen-keyboard; при воспроизведении — как
     // при записи (от неё зависит ввод имени).
     uiContext.screenKeyboard =
@@ -1419,10 +1462,14 @@ int main(int argc, char** argv) {
     std::unique_ptr<ui::MessageWindow> messageWindow;
     if (text) {
         const ui::WindowSkin* skin = windowSkin ? &*windowSkin : nullptr;
+        ui::MarkupContext markup = ui::makeMarkupContext(gameData, gameState, skin, &scripts);
+        markup.actionExists = [&prompts](std::string_view name) { return prompts.findAction(name).has_value(); };
         messageWindow = std::make_unique<ui::MessageWindow>(
-            input, *text, skin, ui::makeMarkupContext(gameData, gameState, skin, &scripts),
-            [&gameData](std::string_view key) { return gameData.text(key); });
+            input, *text, skin, std::move(markup), [&gameData](std::string_view key) { return gameData.text(key); });
         messageWindow->setMetrics(&uiMetrics);
+        messageWindow->setPrompts(&prompts);
+        messageWindow->setHintLabels(flow.term("hint.next", "Дальше"), flow.term("hint.select", "Выбрать"),
+                                     flow.term("hint.cancel", "Отмена"));
         messageWindow->setSounds(audio.get(), {soundPath(project.sounds.cursor), soundPath(project.sounds.ok),
                                                soundPath(project.sounds.cancel)});
         mapContext.messageView = messageWindow.get();
@@ -1599,7 +1646,10 @@ int main(int argc, char** argv) {
         if (messageWindow) {
             messageWindow->setSounds(audio.get(), {soundPath(project.sounds.cursor), soundPath(project.sounds.ok),
                                                    soundPath(project.sounds.cancel)});
+            messageWindow->setHintLabels(flow.term("hint.next", "Дальше"), flow.term("hint.select", "Выбрать"),
+                                         flow.term("hint.cancel", "Отмена"));
         }
+        loadPromptSheet();
 
         // Плагины — новым контекстом, их хранилище остаётся. Партия — по новой базе данных. Действия раскладки и
         // раскладка (M16d) — по новым данным: манифесты и "controls" могли измениться.
@@ -1993,6 +2043,9 @@ int main(int argc, char** argv) {
             }
             // Ввод шага для записи — до обновления: правки поля сцена забирает.
             const input::StepInput stepInput = recording.armed() ? input.stepInput() : input::StepInput{};
+            // «Подсказки кнопок» (M16e): видна ли строка внизу экранов — от настройки (она записывается), вид значков —
+            // от устройства (только картинка).
+            prompts.setHints(flow.settings().buttonHints);
             scenes.update();
             if (scenes.waiting()) {
                 // Шаг ушёл на ожидание сцены из фона или снимка мира — не шаг игры (M16c): --press, --steps, запись,
