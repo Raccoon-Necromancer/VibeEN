@@ -6,7 +6,7 @@
 
 | Библиотека | Версия | Лицензия | Где используется |
 |---|---|---|---|
-| [SDL3](https://github.com/libsdl-org/SDL) | release-3.4.20 | zlib | ядро (окно, файлы, лог, Vulkan-поверхность), ввод |
+| [SDL3](https://github.com/libsdl-org/SDL) | release-3.4.20 | zlib | ядро (окно, файлы, лог, Vulkan-поверхность), ввод; на Linux собирается с поддержкой [libusb](https://libusb.info) (LGPL-2.1, M16e): сам libusb в сборку не входит — SDL открывает системный `libusb-1.0.so.0`, если он есть, для геймпадов Switch 2 по USB |
 | [Vulkan-Headers](https://github.com/KhronosGroup/Vulkan-Headers) | vulkan-sdk-1.4.363.0 | Apache-2.0 | рендер |
 | [volk](https://github.com/zeux/volk) | vulkan-sdk-1.4.363.0 | MIT | рендер (загрузка функций Vulkan) |
 | [Vulkan Memory Allocator](https://github.com/GPUOpen-LibrariesAndSDKs/VulkanMemoryAllocator) | v3.5.0 | MIT | рендер (память GPU) |
