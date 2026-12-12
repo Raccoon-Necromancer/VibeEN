@@ -33,7 +33,6 @@ GameData gameWithCamera() {
 }
 
 const input::ActionId kOk = input::actionId(input::Action::Ok);
-const input::ActionId kCancel = input::actionId(input::Action::Cancel);
 const input::ActionId kSnap = static_cast<input::ActionId>(input::kActionCount);
 const input::ActionId kZoom = static_cast<input::ActionId>(input::kActionCount + 1);
 
