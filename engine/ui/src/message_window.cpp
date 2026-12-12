@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <charconv>
 #include <cmath>
+#include <cstddef>
 #include <utility>
 
 namespace rccfrg::ui {
@@ -513,6 +514,7 @@ void MessageWindow::draw(render::Renderer& renderer, const gameplay::MessageMode
     // Значки кнопок — по устройству сейчас: сменилось устройство или раскладка — строки переносятся заново.
     std::vector<PromptIcon> icons = resolveIcons(m_text);
     std::vector<std::vector<PromptIcon>> choiceIcons;
+    choiceIcons.reserve(m_choices.size());
     for (const MarkedText& choice : m_choices) {
         choiceIcons.push_back(resolveIcons(choice));
     }
@@ -562,12 +564,27 @@ void MessageWindow::drawHints(render::Renderer& renderer, float opacity, bool ch
     } else {
         items.push_back({{input::actionId(input::Action::Ok)}, m_hintNext});
     }
-    // Под окном сообщения (или под выбором без сообщения), по его правому краю.
+    // Под окном сообщения (или под выбором без сообщения), по его правому краю; с экранным геймпадом — левее его
+    // кнопок (круги — в пикселях окна, проход UI — от угла области вывода).
     const render::RectF& anchor = m_text.text.empty() ? m_layout.choices : m_layout.window;
+    float right = anchor.x + anchor.width;
+    if (m_input.virtualPadVisible()) {
+        const render::PixelRect& output = renderer.viewport().output;
+        const float middle = static_cast<float>(output.width) / 2.0f;
+        const float gap = std::round(8.0f * m_layout.scale);
+        for (std::size_t i = 0; i < input::kPadElementCount; ++i) {
+            const input::PadCircle& circle = m_input.virtualPadLayout()[i];
+            const float x = circle.x - static_cast<float>(output.x);
+            if (circle.radius > 0.0f && static_cast<input::PadElement>(i) != input::PadElement::Menu && x >= middle) {
+                right = std::min(right, x - circle.radius - gap);
+            }
+        }
+    }
     const float height = std::round(kHintBarHeight * m_layout.scale);
     const std::vector<HintEntry> entries = hintEntries(*m_prompts, m_input, items);
     (void)drawHintBar(renderer, &m_textRenderer, *m_prompts, entries,
-                      {anchor.x, anchor.y + anchor.height, anchor.width, height}, m_layout.scale, opacity);
+                      {anchor.x, anchor.y + anchor.height, std::max(0.0f, right - anchor.x), height}, m_layout.scale,
+                      opacity);
 }
 
 } // namespace rccfrg::ui

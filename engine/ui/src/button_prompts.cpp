@@ -611,7 +611,8 @@ std::vector<std::uint8_t> promptSheetFilled(const render::Image& image, int cell
                     }
                 }
             }
-            filled[static_cast<std::size_t>(row * columns + column)] = any ? 1 : 0;
+            filled[(static_cast<std::size_t>(row) * static_cast<std::size_t>(columns)) +
+                   static_cast<std::size_t>(column)] = any ? 1 : 0;
         }
     }
     return filled;
@@ -871,7 +872,7 @@ PromptSheet loadPromptSheet(core::Resources& resources, const data::ProjectPaths
 
 void setPromptSheet(ButtonPrompts& prompts, const PromptSheet& sheet) {
     if (sheet.ready()) {
-        prompts.setSheet(*sheet.texture.get(), sheet.cell, sheet.filled);
+        prompts.setSheet(*sheet.texture, sheet.cell, sheet.filled);
     } else {
         prompts.setSheet({}, 0, {});
     }
@@ -881,7 +882,8 @@ bool ButtonPrompts::sheetFilled(int row, int column) const noexcept {
     if (!m_sheet.valid() || row < 0 || column < 0 || row >= kPromptSheetRows || column >= promptSheetColumns()) {
         return false;
     }
-    const auto index = static_cast<std::size_t>(row * promptSheetColumns() + column);
+    const std::size_t index = (static_cast<std::size_t>(row) * static_cast<std::size_t>(promptSheetColumns())) +
+                              static_cast<std::size_t>(column);
     return index < m_sheetFilled.size() && m_sheetFilled[index] != 0;
 }
 

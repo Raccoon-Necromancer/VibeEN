@@ -2037,7 +2037,12 @@ int main(int argc, char** argv) {
             const input::StepInput stepInput = recording.armed() ? input.stepInput() : input::StepInput{};
             // «Подсказки кнопок» (M16e): видна ли строка внизу экранов — от настройки (она записывается), вид значков —
             // от устройства (только картинка).
-            prompts.setHints(flow.settings().buttonHints);
+            if (prompts.hints() != flow.settings().buttonHints) {
+                prompts.setHints(flow.settings().buttonHints);
+                RCCFRG_LOG_INFO("ui", "Подсказки кнопок: %s%s",
+                                std::string(core::enumName(flow.settings().buttonHints)).c_str(),
+                                prompts.barVisible() ? "" : " — строки подсказок нет");
+            }
             scenes.update();
             if (scenes.waiting()) {
                 // Шаг ушёл на ожидание сцены из фона или снимка мира — не шаг игры (M16c): --press, --steps, запись,
