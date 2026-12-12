@@ -1,7 +1,9 @@
 #include <rccfrg/ui/button_prompts.hpp>
 
+#include <rccfrg/core/file.hpp>
 #include <rccfrg/core/log.hpp>
 #include <rccfrg/render/font.hpp>
+#include <rccfrg/render/resources.hpp>
 #include <rccfrg/ui/virtual_gamepad.hpp>
 
 #include <algorithm>
@@ -9,6 +11,7 @@
 #include <cmath>
 #include <cstddef>
 #include <initializer_list>
+#include <stdexcept>
 #include <utility>
 
 namespace rccfrg::ui {
@@ -806,6 +809,72 @@ void ButtonPrompts::setSheet(render::Texture texture, int cell, std::vector<std:
     m_sheet = texture;
     m_sheetCell = cell;
     m_sheetFilled = std::move(filled);
+}
+
+std::vector<PromptIcon> promptSheetIcons(PromptStyle style) {
+    std::vector<PromptIcon> icons;
+    switch (style) {
+    case PromptStyle::Keyboard:
+        for (const SDL_Scancode key :
+             {SDL_SCANCODE_SPACE, SDL_SCANCODE_UP, SDL_SCANCODE_RIGHT, SDL_SCANCODE_DOWN, SDL_SCANCODE_LEFT}) {
+            icons.push_back(keyIcon(key));
+        }
+        break;
+    case PromptStyle::Touch:
+        for (const input::Action action :
+             {input::Action::Ok, input::Action::Cancel, input::Action::Dash, input::Action::Menu, input::Action::Up,
+              input::Action::Right, input::Action::Down, input::Action::Left}) {
+            icons.push_back(touchIcon(input::actionId(action)));
+        }
+        break;
+    default:
+        for (const input::PadButton button : promptSheetButtons()) {
+            icons.push_back(buttonIcon(style, button));
+        }
+        break;
+    }
+    return icons;
+}
+
+int PromptSheet::count() const noexcept {
+    return static_cast<int>(std::count(filled.begin(), filled.end(), std::uint8_t{1}));
+}
+
+PromptSheet loadPromptSheet(core::Resources& resources, const data::ProjectPaths& paths, const std::string& image,
+                            int cell) {
+    PromptSheet sheet;
+    sheet.cell = cell;
+    const std::string path = paths.resolve(image);
+    const std::optional<std::vector<std::uint8_t>> bytes = core::readFile(path);
+    const std::optional<render::Image> pixels = bytes ? render::decodePng(*bytes) : std::nullopt;
+    if (!pixels) {
+        sheet.error = path + ": не PNG или не читается";
+        return sheet;
+    }
+    if (pixels->width < cell || pixels->height < cell) {
+        sheet.error = path + ": меньше одной клетки " + std::to_string(cell) + " пикселей";
+        return sheet;
+    }
+    try {
+        sheet.texture = resources.loadNow<render::Texture>(path, render::textureVariant(render::TextureFilter::Linear));
+    } catch (const std::logic_error& error) { // тип «texture» не зарегистрирован — ошибка программы
+        sheet.error = path + ": " + error.what();
+        return sheet;
+    }
+    if (!sheet.texture.ready()) {
+        sheet.error = sheet.texture.error();
+        return sheet;
+    }
+    sheet.filled = promptSheetFilled(*pixels, cell);
+    return sheet;
+}
+
+void setPromptSheet(ButtonPrompts& prompts, const PromptSheet& sheet) {
+    if (sheet.ready()) {
+        prompts.setSheet(*sheet.texture.get(), sheet.cell, sheet.filled);
+    } else {
+        prompts.setSheet({}, 0, {});
+    }
 }
 
 bool ButtonPrompts::sheetFilled(int row, int column) const noexcept {

@@ -20,6 +20,8 @@
 // подложка клавиши под подпись, растягивается так же; 1–4 — стрелки ↑ → ↓ ←). Прозрачная клетка — значок движка
 // (promptSheetFilled).
 
+#include <rccfrg/core/resources.hpp>
+#include <rccfrg/data/project.hpp>
 #include <rccfrg/data/save_file.hpp>
 #include <rccfrg/input/input.hpp>
 #include <rccfrg/render/renderer.hpp>
@@ -143,6 +145,9 @@ inline constexpr int kKeyboardColumns = 5;
 [[nodiscard]] std::string promptIconText(const PromptIcon& icon);
 // Значок действия на виде style по раскладке bindings (без своего листа). Пусто — нет клавиши или кнопки.
 [[nodiscard]] PromptIcon actionIcon(PromptStyle style, input::ActionId action, const input::Bindings& bindings);
+// Значки движка ряда листа вида style по порядку столбцов (предпросмотр «Графика → Подсказки кнопок»): у клавиатуры —
+// клавиша с подписью «Space» (столбец 0 — подложка клавиши) и стрелки.
+[[nodiscard]] std::vector<PromptIcon> promptSheetIcons(PromptStyle style);
 
 // Значки подсказок: вид по настройке игрока, текстура форм, свой лист проекта. Один на игру (плеер), у предпросмотров
 // редактора — свой. Рисует в проходе интерфейса. Рендер, которым рисовали, должен жить дольше: текстуру форм значки
@@ -197,6 +202,23 @@ private:
     int m_sheetCell = 0;
     std::vector<std::uint8_t> m_sheetFilled;
 };
+
+// Свой лист значков проекта ("buttonPrompts" в game.rccfrg): текстура из реестра ресурсов (жива, пока жив хэндл; при
+// горячей перезагрузке реестр обновляет её на месте) и занятые клетки. Не прочитался — error, текстура пустая.
+struct PromptSheet {
+    core::Handle<render::Texture> texture;
+    std::vector<std::uint8_t> filled;
+    int cell = 0;
+    std::string error;
+
+    [[nodiscard]] bool ready() const noexcept { return texture.ready() && error.empty(); }
+    [[nodiscard]] int count() const noexcept; // занятых клеток
+};
+// Лист PNG image (путь проекта) с клеткой cell пикселей.
+[[nodiscard]] PromptSheet loadPromptSheet(core::Resources& resources, const data::ProjectPaths& paths,
+                                          const std::string& image, int cell);
+// Поставить лист значкам: не прочитанный — значки движка.
+void setPromptSheet(ButtonPrompts& prompts, const PromptSheet& sheet);
 
 // --- строка подсказок (M16e) ---
 

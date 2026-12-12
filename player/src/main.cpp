@@ -1382,26 +1382,18 @@ int main(int argc, char** argv) {
     // ("buttonPrompts") заменяет значки движка в занятых клетках; действия плагинов — по действиям раскладки.
     ui::ButtonPrompts prompts;
     prompts.setActionLookup([&gameActions](std::string_view name) { return gameplay::findAction(gameActions, name); });
-    core::Handle<render::Texture> promptSheet;
+    ui::PromptSheet promptSheet;
     const auto loadPromptSheet = [&] {
-        prompts.setSheet({}, 0, {});
-        promptSheet = {};
         const data::ProjectDef::ButtonPromptSheet& sheet = project.buttonPrompts;
-        if (sheet.image.empty()) {
-            return;
+        promptSheet = sheet.image.empty() ? ui::PromptSheet{}
+                                          : ui::loadPromptSheet(registry, gameData.paths, sheet.image, sheet.cell);
+        ui::setPromptSheet(prompts, promptSheet);
+        if (!promptSheet.error.empty()) {
+            RCCFRG_LOG_WARN("ui", "Лист значков кнопок: %s — значки движка", promptSheet.error.c_str());
+        } else if (promptSheet.ready()) {
+            RCCFRG_LOG_INFO("ui", "Значки кнопок: свой лист %s, клетка %d, своих значков %d", sheet.image.c_str(),
+                            sheet.cell, promptSheet.count());
         }
-        const auto bytes = core::readFile(gameData.paths.resolve(sheet.image));
-        const std::optional<render::Image> image = bytes ? render::decodePng(*bytes) : std::nullopt;
-        promptSheet = loadUiTexture(registry, gameData.paths, sheet.image);
-        if (!image || !promptSheet.ready()) {
-            RCCFRG_LOG_WARN("ui", "Лист значков кнопок %s не прочитался — значки движка", sheet.image.c_str());
-            return;
-        }
-        std::vector<std::uint8_t> filled = ui::promptSheetFilled(*image, sheet.cell);
-        const auto count = std::count(filled.begin(), filled.end(), std::uint8_t{1});
-        prompts.setSheet(*promptSheet.get(), sheet.cell, std::move(filled));
-        RCCFRG_LOG_INFO("ui", "Значки кнопок: свой лист %s, клетка %d, своих значков %d", sheet.image.c_str(),
-                        sheet.cell, static_cast<int>(count));
     };
     loadPromptSheet();
     uiContext.prompts = &prompts;
