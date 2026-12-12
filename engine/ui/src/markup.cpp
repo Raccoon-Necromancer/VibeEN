@@ -1,6 +1,7 @@
 #include <rccfrg/ui/markup.hpp>
 
 #include <rccfrg/data/window_skin.hpp>
+#include <rccfrg/render/text.hpp>
 
 #include <algorithm>
 #include <charconv>
@@ -46,7 +47,29 @@ std::optional<render::Color> MarkedText::outlineAt(std::size_t offset) const noe
 }
 
 std::size_t MarkedText::pieceEnd(std::size_t offset, std::size_t end) const noexcept {
-    return std::min(nextBoundary(colors, offset, end), nextBoundary(outlines, offset, end));
+    std::size_t result = std::min(nextBoundary(colors, offset, end), nextBoundary(outlines, offset, end));
+    for (const InlineImage& image : images) {
+        if (image.offset == offset) {
+            return std::min(end, offset + render::kInlineObject.size());
+        }
+        if (image.offset > offset) {
+            result = std::min(result, image.offset);
+            break;
+        }
+    }
+    return result;
+}
+
+const InlineImage* MarkedText::imageAt(std::size_t offset) const noexcept {
+    for (const InlineImage& image : images) {
+        if (image.offset == offset) {
+            return &image;
+        }
+        if (image.offset > offset) {
+            break;
+        }
+    }
+    return nullptr;
 }
 
 std::size_t MarkedText::instantEnd(std::size_t offset) const noexcept {
@@ -62,7 +85,21 @@ namespace {
 
 constexpr int kMaxWaitFrames = 60 * 60 * 10;
 
-enum class TokenKind { Text, ColorOpen, ColorClose, OutlineOpen, OutlineClose, InstantOpen, InstantClose, Wait, Pause };
+enum class TokenKind {
+    Text,
+    ColorOpen,
+    ColorClose,
+    OutlineOpen,
+    OutlineClose,
+    InstantOpen,
+    InstantClose,
+    Wait,
+    Pause,
+    Image
+};
+
+// Виды значков после запятой в [key=…] (ui::promptStyleName).
+constexpr std::string_view kKeyStyles[] = {"keyboard", "xbox", "playstation", "nintendo", "generic", "touch"};
 
 // Обводка [outline] без цвета, если у скина его нет.
 const render::Color kDefaultOutline = render::Color::rgba8(0, 0, 0, 220);
@@ -72,6 +109,7 @@ struct Token {
     std::string text; // для Text — сам текст, для тегов — исходная запись (на случай ошибки)
     render::Color color;
     int frames = 0;
+    InlineImage image; // для Image
 };
 
 bool sameColor(const render::Color& a, const render::Color& b) noexcept {
@@ -134,12 +172,12 @@ private:
         if (!m_tokens.empty() && m_tokens.back().kind == TokenKind::Text) {
             m_tokens.back().text += value;
         } else {
-            m_tokens.push_back({TokenKind::Text, std::move(value), {}, 0});
+            m_tokens.push_back({TokenKind::Text, std::move(value), {}, 0, {}});
         }
     }
 
     void push(TokenKind kind, std::string_view raw, render::Color color = {}, int frames = 0) {
-        m_tokens.push_back({kind, std::string(raw), color, frames});
+        m_tokens.push_back({kind, std::string(raw), color, frames, {}});
     }
 
     void tag(std::string_view inner, std::string_view raw) {
@@ -179,6 +217,26 @@ private:
             push(TokenKind::InstantClose, raw);
         } else if (name == "pause" && !hasValue) {
             push(TokenKind::Pause, raw);
+        } else if (name == "key" && hasValue) {
+            // [key=ok] или [key=ok,keyboard] (M16e).
+            const std::size_t comma = value.find(',');
+            InlineImage image;
+            image.action = std::string(value.substr(0, comma));
+            image.style = comma == std::string_view::npos ? std::string() : std::string(value.substr(comma + 1));
+            const bool styleOk = image.style.empty() || std::find(std::begin(kKeyStyles), std::end(kKeyStyles),
+                                                                  image.style) != std::end(kKeyStyles);
+            const bool actionOk =
+                !image.action.empty() && (!m_context.actionExists || m_context.actionExists(image.action));
+            if (!actionOk) {
+                warn("неизвестное действие: " + std::string(raw));
+                text(std::string(raw));
+            } else if (!styleOk) {
+                warn("неизвестный вид значков (есть: keyboard, xbox, playstation, nintendo, generic, touch): " +
+                     std::string(raw));
+                text(std::string(raw));
+            } else {
+                m_tokens.push_back({TokenKind::Image, std::string(raw), {}, 0, std::move(image)});
+            }
         } else if (name == "wait" && hasValue) {
             if (const std::optional<int> frames = parseInt(value, 1, kMaxWaitFrames)) {
                 push(TokenKind::Wait, raw, {}, *frames);
@@ -361,6 +419,29 @@ MarkedText parseMarkup(std::string_view source, const MarkupContext& context) {
         case TokenKind::Pause:
             result.stops.push_back({result.text.size(), TextStopKind::Pause, 0});
             break;
+        case TokenKind::Image: {
+            // Заместитель — как буква текста: цвет, обводка и мгновенный фрагмент его покрывают.
+            InlineImage image = token.image;
+            image.offset = result.text.size();
+            result.images.push_back(std::move(image));
+            const std::size_t begin = result.text.size();
+            result.text += render::kInlineObject;
+            const std::size_t end = result.text.size();
+            if (!colorStack.empty()) {
+                extend(result.colors, begin, end, colorStack.back());
+            }
+            if (!outlineStack.empty()) {
+                extend(result.outlines, begin, end, outlineStack.back());
+            }
+            if (instantDepth > 0) {
+                if (!result.instant.empty() && result.instant.back().end == begin) {
+                    result.instant.back().end = end;
+                } else {
+                    result.instant.push_back({begin, end});
+                }
+            }
+            break;
+        }
         }
     }
     return result;

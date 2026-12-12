@@ -7,6 +7,7 @@
 #include <rccfrg/gameplay/plugin_host.hpp>
 #include <rccfrg/input/input.hpp>
 #include <rccfrg/render/text.hpp>
+#include <rccfrg/ui/button_prompts.hpp>
 #include <rccfrg/ui/markup.hpp>
 #include <rccfrg/ui/typewriter.hpp>
 #include <rccfrg/ui/window_skin.hpp>
@@ -66,6 +67,13 @@ public:
     // Масштаб UI и системная безопасная область; nullptr — масштаб 1. Должны жить дольше окна.
     void setMetrics(const render::UiMetrics* metrics) noexcept { m_metrics = metrics; }
 
+    // Значки кнопок в тексте ([key=…], M16e) — по устройству, которым играют, и раскладке ввода; nullptr — без значков
+    // (на их месте — пусто). Должны жить дольше окна.
+    void setPrompts(ButtonPrompts* prompts) noexcept {
+        m_prompts = prompts;
+        m_layoutValid = false;
+    }
+
     // Раскладка в заданной области вместо безопасной области экрана (предпросмотр в редакторе):
     // прямоугольник — в координатах прохода UI, unit — пикселей на лп интерфейса (как у
     // render::computeUiArea). nullopt — как в игре.
@@ -93,8 +101,22 @@ private:
         float itemHeight = 0.0f;
         int pixelSize = 0;
         float lineHeight = 0.0f;
+        float iconHeight = 0.0f; // значки кнопок в тексте (M16e)
         std::vector<render::TextLineRange> lines;
+        std::vector<render::InlineObject> objects; // значки текста сообщения: место и ширина
+        std::vector<std::vector<render::InlineObject>> choiceObjects;
     };
+
+    // Значки картинок текста (по порядку images) и ширина их места в строке.
+    [[nodiscard]] std::vector<PromptIcon> resolveIcons(const MarkedText& text) const;
+    [[nodiscard]] std::vector<render::InlineObject>
+    placeIcons(const MarkedText& text, const std::vector<PromptIcon>& icons, float height) const;
+    // Строка [begin, end) текста кусками одного цвета и обводки, значки — на своих местах. Возвращает ширину.
+    float drawRichLine(render::Renderer& renderer, const MarkedText& text, const std::vector<PromptIcon>& icons,
+                       const std::vector<render::InlineObject>& objects, std::size_t begin, std::size_t end, float x,
+                       float y, render::TextStyle style, render::Color normal, int outline, float opacity);
+    // Текст с картинками, описанными словами (в лог и для проверок): «Нажмите [Tab]».
+    [[nodiscard]] std::string describe(const MarkedText& text) const;
 
     void sync(const gameplay::MessageModel& model);
     void computeLayout(const render::Viewport& viewport);
@@ -118,8 +140,12 @@ private:
     std::string m_speaker;
     MarkedText m_text;
     Typewriter m_typewriter;
-    std::vector<std::string> m_choices;
+    std::vector<MarkedText> m_choices;
     int m_cancelChoice = -1;
+    ButtonPrompts* m_prompts = nullptr;
+    // Значки текста и выбора, по которым считана раскладка: другое устройство или раскладка — новая раскладка окна.
+    std::vector<PromptIcon> m_icons;
+    std::vector<std::vector<PromptIcon>> m_choiceIcons;
     int m_cursor = 0;
 
     int m_openness = 0; // 0…openSteps

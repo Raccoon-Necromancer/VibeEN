@@ -41,6 +41,9 @@ enum class PromptStyle : std::uint8_t { Keyboard, Xbox, PlayStation, Nintendo, G
 // "keyboard", "xbox", "playstation", "nintendo", "generic", "touch".
 [[nodiscard]] std::string_view promptStyleName(PromptStyle style) noexcept;
 
+// По имени; nullopt — нет такого.
+[[nodiscard]] std::optional<PromptStyle> promptStyleFromName(std::string_view name) noexcept;
+
 // Вид значков: настройка игрока, последнее устройство, семейство последнего геймпада. «Авто» и «скрыть» — по
 // устройству.
 [[nodiscard]] PromptStyle promptStyle(data::ButtonHints hints, input::Device device,
@@ -99,7 +102,13 @@ struct PromptIcon {
     [[nodiscard]] bool empty() const noexcept { return shape == PromptShape::None; }
     // Растягивается по ширине подписи.
     [[nodiscard]] bool stretches() const noexcept { return shape == PromptShape::Keycap || shape == PromptShape::Pill; }
-    friend bool operator==(const PromptIcon&, const PromptIcon&) = default;
+    friend bool operator==(const PromptIcon& a, const PromptIcon& b) noexcept {
+        const auto same = [](const render::Color& x, const render::Color& y) {
+            return x.r == y.r && x.g == y.g && x.b == y.b && x.a == y.a;
+        };
+        return a.shape == b.shape && a.mark == b.mark && a.label == b.label && same(a.fill, b.fill) &&
+               same(a.ink, b.ink) && a.sheetRow == b.sheetRow && a.sheetColumn == b.sheetColumn;
+    }
 };
 
 // --- раскладка своего листа ---
@@ -130,6 +139,8 @@ inline constexpr int kKeyboardColumns = 5;
 [[nodiscard]] PromptIcon keyIcon(SDL_Scancode key);
 // Подпись клавиши на значке.
 [[nodiscard]] std::string promptKeyLabel(SDL_Scancode key);
+// Значок текстом — для лога и проверок: подпись или знак («A», «✕», «↑», «≡»…).
+[[nodiscard]] std::string promptIconText(const PromptIcon& icon);
 // Значок действия на виде style по раскладке bindings (без своего листа). Пусто — нет клавиши или кнопки.
 [[nodiscard]] PromptIcon actionIcon(PromptStyle style, input::ActionId action, const input::Bindings& bindings);
 

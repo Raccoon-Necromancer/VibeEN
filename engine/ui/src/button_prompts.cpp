@@ -530,6 +530,15 @@ std::string_view promptStyleName(PromptStyle style) noexcept {
     return index < kNames.size() ? kNames[index] : kNames[0];
 }
 
+std::optional<PromptStyle> promptStyleFromName(std::string_view name) noexcept {
+    for (int i = 0; i <= static_cast<int>(PromptStyle::Touch); ++i) {
+        if (promptStyleName(static_cast<PromptStyle>(i)) == name) {
+            return static_cast<PromptStyle>(i);
+        }
+    }
+    return std::nullopt;
+}
+
 PromptStyle promptStyle(data::ButtonHints hints, input::Device device, input::GamepadFamily family) noexcept {
     switch (hints) {
     case data::ButtonHints::Keyboard:
@@ -688,6 +697,62 @@ PromptIcon buttonIcon(PromptStyle style, PadButton button) {
     icon.sheetRow = styleRow(style);
     icon.sheetColumn = sheetColumn(button);
     return icon;
+}
+
+std::string promptIconText(const PromptIcon& icon) {
+    if (!icon.label.empty()) {
+        return icon.label;
+    }
+    switch (icon.mark) {
+    case PromptMark::A:
+        return "A";
+    case PromptMark::B:
+        return "B";
+    case PromptMark::X:
+        return "X";
+    case PromptMark::Y:
+        return "Y";
+    case PromptMark::PsCross:
+    case PromptMark::Cross:
+        return "✕";
+    case PromptMark::PsCircle:
+        return "○";
+    case PromptMark::PsSquare:
+        return "□";
+    case PromptMark::PsTriangle:
+        return "△";
+    case PromptMark::DotSouth:
+        return "south";
+    case PromptMark::DotEast:
+        return "east";
+    case PromptMark::DotWest:
+        return "west";
+    case PromptMark::DotNorth:
+        return "north";
+    case PromptMark::Plus:
+        return "+";
+    case PromptMark::Minus:
+        return "−";
+    case PromptMark::Lines:
+        return "≡";
+    case PromptMark::View:
+        return "View";
+    case PromptMark::Check:
+        return "✓";
+    case PromptMark::Dash:
+        return "»";
+    case PromptMark::ArrowUp:
+        return "↑";
+    case PromptMark::ArrowRight:
+        return "→";
+    case PromptMark::ArrowDown:
+        return "↓";
+    case PromptMark::ArrowLeft:
+        return "←";
+    case PromptMark::None:
+        break;
+    }
+    return {};
 }
 
 PromptIcon actionIcon(PromptStyle style, input::ActionId action, const input::Bindings& bindings) {

@@ -229,3 +229,40 @@ TEST_CASE("Теги плагинов {p:имя} и {p:имя:аргумент} (
     // Без плагинов тег показывается как текст.
     CHECK(parseMarkup("{p:weather}", makeMarkupContext(game, state, nullptr)).text == "{p:weather}");
 }
+
+TEST_CASE("Разметка: значок кнопки [key=…] (M16e) — заместитель в тексте, действие и вид значков") {
+    MarkupContext ctx = context();
+    ctx.actionExists = [](std::string_view action) {
+        return action == "menu" || action == "ok" || action == "camera.snap";
+    };
+    const MarkedText text =
+        parseMarkup("Нажмите [key=menu], чтобы открыть меню; [key=ok,keyboard] — [key=camera.snap]", ctx);
+    CHECK(text.warnings.empty());
+    REQUIRE(text.images.size() == 3);
+    const std::string mark(render::kInlineObject);
+    CHECK(text.text == "Нажмите " + mark + ", чтобы открыть меню; " + mark + " — " + mark);
+    CHECK(text.images[0].action == "menu");
+    CHECK(text.images[0].style.empty());
+    CHECK(text.images[0].offset == std::string("Нажмите ").size());
+    CHECK(text.images[1].action == "ok");
+    CHECK(text.images[1].style == "keyboard");
+    CHECK(text.images[2].action == "camera.snap");
+    // Картинка — отдельный кусок строки.
+    const std::size_t at = text.images[0].offset;
+    CHECK(text.pieceEnd(0, text.text.size()) == at);
+    CHECK(text.imageAt(at) == &text.images[0]);
+    CHECK(text.pieceEnd(at, text.text.size()) == at + mark.size());
+    CHECK(text.imageAt(0) == nullptr);
+
+    // Внутри цвета заместитель — того же цвета; неизвестное действие и вид — текстом с предупреждением.
+    const MarkedText colored = parseMarkup("[color=accent][key=ok][/color]", ctx);
+    REQUIRE(colored.images.size() == 1);
+    REQUIRE(colored.colorAt(0).has_value());
+    const MarkedText unknown = parseMarkup("[key=jump] [key=ok,sega] [key=]", ctx);
+    CHECK(unknown.images.empty());
+    CHECK(unknown.text == "[key=jump] [key=ok,sega] [key=]");
+    CHECK(hasWarning(unknown, "неизвестное действие: [key=jump]"));
+    CHECK(hasWarning(unknown, "неизвестный вид значков"));
+    // Без проверки действий (контекст без actionExists) — любое непустое.
+    CHECK(parseMarkup("[key=jump]", context()).images.size() == 1);
+}

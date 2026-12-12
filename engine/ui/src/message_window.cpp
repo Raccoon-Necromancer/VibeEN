@@ -136,8 +136,9 @@ void MessageWindow::sync(const gameplay::MessageModel& model) {
     m_text = parseMarkup(source, m_markup);
     if (!m_preview) { // предпросмотр показывает ошибки разметки сам, пока автор печатает
         logWarnings(m_text, source);
-        // Текст после разметки и вставок ({actor:1} — имя, заданное игроком, M16a) — для проверок CI.
-        RCCFRG_LOG_DEBUG("ui", "Сообщение: %s", m_text.text.c_str());
+        // Текст после разметки и вставок ({actor:1} — имя, заданное игроком, M16a; значки [key=…] — словами, M16e) —
+        // для проверок CI.
+        RCCFRG_LOG_DEBUG("ui", "Сообщение: %s", describe(m_text).c_str());
     }
     m_typewriter.start(&m_text, m_settings.charactersPerStep);
 
@@ -148,7 +149,7 @@ void MessageWindow::sync(const gameplay::MessageModel& model) {
         if (!m_preview) {
             logWarnings(marked, optionSource);
         }
-        m_choices.push_back(std::move(marked.text));
+        m_choices.push_back(std::move(marked));
     }
     m_cancelChoice = request.cancelChoice;
     m_cursor = 0;
@@ -241,13 +242,22 @@ void MessageWindow::computeLayout(const render::Viewport& viewport) {
     const render::FontMetrics metrics = m_textRenderer.metrics(l.pixelSize);
     l.lineHeight = std::round(metrics.lineHeight);
     const float textTop = std::round(metrics.ascender + metrics.descender); // высота первой строки
+    // Значки кнопок в тексте (M16e) — чуть выше строчных букв, посередине строки.
+    l.iconHeight = std::round(static_cast<float>(l.pixelSize) * 1.15f);
+    l.objects = placeIcons(m_text, m_icons, l.iconHeight);
+    l.choiceObjects.clear();
+    for (std::size_t i = 0; i < m_choices.size(); ++i) {
+        l.choiceObjects.push_back(placeIcons(
+            m_choices[i], i < m_choiceIcons.size() ? m_choiceIcons[i] : std::vector<PromptIcon>{}, l.iconHeight));
+    }
 
     // Окно сообщения: по ширине безопасной области (не шире maxWidth), прижато к низу.
     const double widthLp = std::min<double>(safeWidth - margin * 2.0, m_settings.maxWidth);
     const float windowWidth = px(widthLp);
     const float windowX = px(safeX + (safeWidth - widthLp) / 2.0);
-    l.lines = m_text.text.empty() ? std::vector<render::TextLineRange>{}
-                                  : m_textRenderer.wrap(m_text.text, l.pixelSize, windowWidth - l.padX * 2.0f);
+    l.lines = m_text.text.empty()
+                  ? std::vector<render::TextLineRange>{}
+                  : m_textRenderer.wrap(m_text.text, l.pixelSize, windowWidth - l.padX * 2.0f, l.objects);
     const int lineCount = std::max(m_settings.minLines, static_cast<int>(l.lines.size()));
     const float windowHeight = textTop + l.lineHeight * static_cast<float>(lineCount - 1) + l.padY * 2.0f;
     l.window = {windowX, px(bottom) - windowHeight, windowWidth, windowHeight};
@@ -265,8 +275,9 @@ void MessageWindow::computeLayout(const render::Viewport& viewport) {
     l.itemHeight = px(m_settings.choiceItemHeight);
     if (!m_choices.empty()) {
         float widest = 0.0f;
-        for (const std::string& choice : m_choices) {
-            widest = std::max(widest, m_textRenderer.lineWidth(choice, l.pixelSize));
+        for (std::size_t i = 0; i < m_choices.size(); ++i) {
+            widest = std::max(
+                widest, render::textWidth(m_textRenderer.font(), m_choices[i].text, l.pixelSize, l.choiceObjects[i]));
         }
         const float width = std::max(px(200.0), std::round(widest + l.padX * 2.0f + px(24.0)));
         const float height = l.itemHeight * static_cast<float>(m_choices.size()) + l.padY * 2.0f;
@@ -274,6 +285,102 @@ void MessageWindow::computeLayout(const render::Viewport& viewport) {
         const float boxBottom = m_text.text.empty() ? px(bottom) : l.window.y - px(8.0);
         l.choices = {right - width, boxBottom - height, width, height};
     }
+}
+
+std::vector<PromptIcon> MessageWindow::resolveIcons(const MarkedText& text) const {
+    std::vector<PromptIcon> icons;
+    for (const InlineImage& image : text.images) {
+        PromptIcon icon;
+        if (m_prompts != nullptr) {
+            if (const std::optional<input::ActionId> action = m_prompts->findAction(image.action)) {
+                const std::optional<PromptStyle> forced = promptStyleFromName(image.style);
+                const PromptStyle style = forced ? *forced : m_prompts->style(m_input);
+                icon = m_prompts->icon(style, *action, m_input.bindings());
+                if (icon.empty() && style != PromptStyle::Keyboard) {
+                    // У устройства нет такой кнопки (листание на экранном геймпаде) — клавиша.
+                    icon = m_prompts->icon(PromptStyle::Keyboard, *action, m_input.bindings());
+                }
+            }
+        }
+        icons.push_back(std::move(icon));
+    }
+    return icons;
+}
+
+std::vector<render::InlineObject> MessageWindow::placeIcons(const MarkedText& text,
+                                                            const std::vector<PromptIcon>& icons, float height) const {
+    std::vector<render::InlineObject> objects;
+    for (std::size_t i = 0; i < text.images.size(); ++i) {
+        const PromptIcon& icon = i < icons.size() ? icons[i] : PromptIcon{};
+        // Между значком и буквами — небольшой зазор с обеих сторон.
+        const float width = m_prompts != nullptr && !icon.empty()
+                                ? m_prompts->width(icon, height, &m_textRenderer) + std::round(height * 0.16f)
+                                : 0.0f;
+        objects.push_back({text.images[i].offset, width});
+    }
+    return objects;
+}
+
+float MessageWindow::drawRichLine(render::Renderer& renderer, const MarkedText& text,
+                                  const std::vector<PromptIcon>& icons,
+                                  const std::vector<render::InlineObject>& objects, std::size_t begin, std::size_t end,
+                                  float x, float y, render::TextStyle style, render::Color normal, int outline,
+                                  float opacity) {
+    // Строка рисуется кусками одного цвета и одной обводки; позиция куска — ширина всего, что левее. Картинка —
+    // свой кусок: значок шириной своего места (без зазоров), посередине строки.
+    const float x0 = x;
+    const render::FontMetrics metrics = m_textRenderer.metrics(style.pixelSize);
+    const float textTop = std::round(metrics.ascender + metrics.descender);
+    std::size_t pos = begin;
+    while (pos < end) {
+        const std::size_t next = text.pieceEnd(pos, end);
+        if (const InlineImage* image = text.imageAt(pos)) {
+            const auto index = static_cast<std::size_t>(image - text.images.data());
+            const float width = index < objects.size() ? objects[index].width : 0.0f;
+            if (m_prompts != nullptr && index < icons.size() && !icons[index].empty() &&
+                next == pos + render::kInlineObject.size()) {
+                const float height = m_layout.iconHeight > 0.0f ? m_layout.iconHeight : textTop;
+                const float gap = std::round(height * 0.08f);
+                m_prompts->draw(renderer, &m_textRenderer, icons[index],
+                                {std::round(x + gap), std::round(y + (textTop - height) / 2.0f),
+                                 std::max(0.0f, width - gap * 2.0f), height},
+                                opacity);
+            }
+            x += width;
+            pos = next;
+            continue;
+        }
+        const std::optional<render::Color> color = text.colorAt(pos);
+        const std::optional<render::Color> border = text.outlineAt(pos);
+        const std::string_view piece(text.text.data() + pos, next - pos);
+        style.color = color ? withOpacity(*color, opacity) : normal;
+        style.outline = border ? outline : 0;
+        if (border) {
+            style.outlineColor = withOpacity(*border, opacity);
+        }
+        m_textRenderer.draw(piece, x, y, style);
+        x += m_textRenderer.lineWidth(piece, style.pixelSize);
+        pos = next;
+    }
+    return x - x0;
+}
+
+std::string MessageWindow::describe(const MarkedText& text) const {
+    if (text.images.empty()) {
+        return text.text;
+    }
+    const std::vector<PromptIcon> icons = resolveIcons(text);
+    std::string result;
+    std::size_t pos = 0;
+    for (std::size_t i = 0; i < text.images.size(); ++i) {
+        const InlineImage& image = text.images[i];
+        result.append(text.text, pos, image.offset - pos);
+        const std::string label = i < icons.size() ? promptIconText(icons[i]) : std::string();
+        result += "[" + (label.empty() ? image.action : label) + "]";
+        pos = image.offset + render::kInlineObject.size();
+    }
+    result.append(text.text, pos, std::string::npos);
+    return result;
 }
 
 void MessageWindow::drawFrame(render::Renderer& renderer, const render::RectF& rect, float opacity) {
@@ -313,7 +420,6 @@ void MessageWindow::drawText(render::Renderer& renderer, float opacity) {
     }
 
     const std::size_t revealed = m_typewriter.revealed();
-    const std::string& text = m_text.text;
     const float x0 = l.window.x + l.padX;
     float y = l.window.y + l.padY;
     for (const render::TextLineRange& line : l.lines) {
@@ -321,23 +427,8 @@ void MessageWindow::drawText(render::Renderer& renderer, float opacity) {
         if (end <= line.begin) {
             break;
         }
-        // Строка рисуется кусками одного цвета и одной обводки; позиция куска — ширина всего, что левее.
-        float x = x0;
-        std::size_t pos = line.begin;
-        while (pos < end) {
-            const std::optional<render::Color> color = m_text.colorAt(pos);
-            const std::optional<render::Color> border = m_text.outlineAt(pos);
-            const std::size_t next = m_text.pieceEnd(pos, end);
-            const std::string_view piece(text.data() + pos, next - pos);
-            style.color = color ? withOpacity(*color, opacity) : normal;
-            style.outline = border ? outline : 0;
-            if (border) {
-                style.outlineColor = withOpacity(*border, opacity);
-            }
-            m_textRenderer.draw(piece, x, y, style);
-            x += m_textRenderer.lineWidth(piece, l.pixelSize);
-            pos = next;
-        }
+        (void)drawRichLine(renderer, m_text, m_icons, l.objects, line.begin, end, x0, y, style, normal, outline,
+                           opacity);
         y += l.lineHeight;
     }
 }
@@ -367,12 +458,14 @@ void MessageWindow::drawChoices(render::Renderer& renderer, float opacity) {
             }
         }
         const bool isCancel = static_cast<int>(i) == m_cancelChoice;
-        style.color = withOpacity(selected   ? skinColor("selected", kDefaultText)
-                                  : isCancel ? skinColor("muted", kDefaultText)
-                                             : skinColor("text", kDefaultText),
-                                  opacity);
-        m_textRenderer.draw(m_choices[i], item.x + l.padX - inset,
-                            std::round(itemY + (l.itemHeight - textHeight) / 2.0f), style);
+        const render::Color color = withOpacity(selected   ? skinColor("selected", kDefaultText)
+                                                : isCancel ? skinColor("muted", kDefaultText)
+                                                           : skinColor("text", kDefaultText),
+                                                opacity);
+        const MarkedText& choice = m_choices[i];
+        (void)drawRichLine(renderer, choice, i < m_choiceIcons.size() ? m_choiceIcons[i] : std::vector<PromptIcon>{},
+                           l.choiceObjects[i], 0, choice.text.size(), item.x + l.padX - inset,
+                           std::round(itemY + (l.itemHeight - textHeight) / 2.0f), style, color, 0, opacity);
     }
 }
 
@@ -414,6 +507,17 @@ void MessageWindow::draw(render::Renderer& renderer, const gameplay::MessageMode
     const render::Viewport& viewport = renderer.viewport();
     if (viewport.isEmpty()) {
         return;
+    }
+    // Значки кнопок — по устройству сейчас: сменилось устройство или раскладка — строки переносятся заново.
+    std::vector<PromptIcon> icons = resolveIcons(m_text);
+    std::vector<std::vector<PromptIcon>> choiceIcons;
+    for (const MarkedText& choice : m_choices) {
+        choiceIcons.push_back(resolveIcons(choice));
+    }
+    if (icons != m_icons || choiceIcons != m_choiceIcons) {
+        m_icons = std::move(icons);
+        m_choiceIcons = std::move(choiceIcons);
+        m_layoutValid = false;
     }
     computeLayout(viewport);
 
