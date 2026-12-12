@@ -23,3 +23,8 @@ race:initialize_jumptable
 # блокировки в одном порядке, в dbus_connection_close при SDL_Quit — в обратном. Всё в главном потоке, код
 # libdbus не наш, собран без TSan. Локально отчёт виден под dbus-run-session.
 deadlock:libdbus-1.so
+
+# SDL с libusb (M16e: на Linux SDL собирается с libusb — геймпады Switch 2 по USB): флаг остановки потока событий
+# libusb в hidapi SDL (shutdown_event_thread) — обычная переменная, не атомарная: главный поток пишет её в SDL_Quit,
+# поток событий читает в цикле; поток будит libusb_interrupt_event_handler, затем его ждут (join). Код SDL, безвредно.
+race:hidapi/libusb/hid.c

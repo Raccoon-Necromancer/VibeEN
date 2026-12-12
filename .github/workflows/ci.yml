@@ -755,6 +755,65 @@ jobs:
             exit 1
           fi
           git diff --exit-code -- samples/demo
+      - name: Редактор — «Графика → Подсказки кнопок», [key=…] в предпросмотре, свой лист значков (M16e, Xvfb + слой проверки)
+        shell: bash
+        run: |
+          set -o pipefail
+          rm -rf editor-settings-m16e demo-prompts demo-prompts-resaved saves-prompts editor-m16e.log
+          editor="build/${{ matrix.preset }}/player/rccfrg-editor --lang ru --validation"
+          # Демо: значки движка всех видов; форма второго сообщения таблички на лугу (событие 11, команда 2) — значок
+          # клавиши Tab в предпросмотре и строка подсказок «Дальше».
+          xvfb-run -a -s "-screen 0 1920x1080x24" $editor --project samples/demo --settings-dir editor-settings-m16e \
+            --size 1600x900 --frames 60 --window graphics:buttonPrompts \
+            --screenshot editor-prompts-${{ matrix.preset }}.png 2>&1 | tee -a editor-m16e.log
+          xvfb-run -a -s "-screen 0 1920x1080x24" $editor --project samples/demo --settings-dir editor-settings-m16e \
+            --size 1600x900 --frames 60 --event 11 --command 2 \
+            --screenshot editor-key-${{ matrix.preset }}.png 2>&1 | tee -a editor-m16e.log
+          # Копия демо со своим листом значков: клетка «A» Xbox (ряд 0, столбец 0) и подложка клавиши (ряд 5, столбец 0)
+          # нарисованы, остальное — значки движка. «Проверка» без ошибок, «загрузить → записать» лист не меняет, плеер
+          # читает лист: своих значков — 2.
+          cp -r samples/demo demo-prompts
+          python3 - <<'PY'
+          import json, struct, zlib
+          cell, columns, rows = 64, 23, 6
+          width, height = cell * columns, cell * rows
+          pixels = bytearray(width * height * 4)
+          for row, column, color in ((0, 0, (40, 170, 60, 255)), (5, 0, (230, 230, 220, 255))):
+              for y in range(row * cell + 8, row * cell + cell - 8):
+                  for x in range(column * cell + 8, column * cell + cell - 8):
+                      pixels[(y * width + x) * 4:(y * width + x) * 4 + 4] = bytes(color)
+          raw = b"".join(b"\0" + bytes(pixels[y * width * 4:(y + 1) * width * 4]) for y in range(height))
+          chunk = lambda kind, data: struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data))
+          png = b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", width, height, 8, 6, 0, 0, 0))
+          png += chunk(b"IDAT", zlib.compress(raw)) + chunk(b"IEND", b"")
+          open("demo-prompts/assets/system/prompts.png", "wb").write(png)
+          path = "demo-prompts/game.rccfrg"
+          project = json.load(open(path, encoding="utf-8"))
+          project["buttonPrompts"] = {"image": "assets/system/prompts.png"}
+          json.dump(project, open(path, "w", encoding="utf-8"), ensure_ascii=False, indent=2)
+          PY
+          $editor --project demo-prompts --settings-dir editor-settings-m16e --check 2>&1 | tee -a editor-m16e.log
+          grep -q "Проверка проекта: ошибок 0" editor-m16e.log
+          # Файл проекта — в стабильный вид редактора, затем ещё раз: второй раз ничего не меняет.
+          xvfb-run -a $editor --project demo-prompts --settings-dir editor-settings-m16e --resave 2>&1 | tee -a editor-m16e.log
+          cp -r demo-prompts demo-prompts-resaved
+          xvfb-run -a $editor --project demo-prompts-resaved --settings-dir editor-settings-m16e --resave 2>&1 \
+            | tee -a editor-m16e.log
+          diff -r demo-prompts demo-prompts-resaved
+          grep -q '"buttonPrompts"' demo-prompts/game.rccfrg
+          xvfb-run -a -s "-screen 0 1920x1080x24" $editor --project demo-prompts --settings-dir editor-settings-m16e \
+            --size 1600x900 --frames 60 --window graphics:buttonPrompts \
+            --screenshot editor-prompts-own-${{ matrix.preset }}.png 2>&1 | tee -a editor-m16e.log
+          xvfb-run -a -s "-screen 0 1920x1080x24" build/${{ matrix.preset }}/player/rccfrg-player --validation \
+            --project demo-prompts --size 1280x720 --new-game --save-dir saves-prompts --press "menu@20" --steps 60 \
+            --screenshot prompts-own-${{ matrix.preset }}.png 2>&1 | tee -a editor-m16e.log
+          grep -q "Значки кнопок: свой лист assets/system/prompts.png, клетка 64, своих значков 2" editor-m16e.log
+          test "$(grep -c "Снимок кадра сохранён" editor-m16e.log)" -eq 4
+          if grep -q "\[vulkan\]" editor-m16e.log || grep -E "^(WARNING|ERROR): \[(editor|game|render|ui|player)\]" editor-m16e.log; then
+            echo "::error::Ошибки в сценарии «Подсказки кнопок» редактора"
+            exit 1
+          fi
+          git diff --exit-code -- samples/demo
       - name: Редактор — разделы «Возможности» и выключенный бой (M14b, Xvfb + слой проверки)
         shell: bash
         run: |
@@ -929,10 +988,10 @@ jobs:
         shell: bash
         run: |
           set -o pipefail
-          # Табличка у старта — графика страницы «тайл» (M5b); герой читает её, идёт к Пчеловоду
-          # (событие, созданное в редакторе: реплики текстом в данных), выбирает «Хочу!».
-          # Снимок — с ответом Пчеловода.
-          PRESS="up@10,right@30,ok@50,ok@160,ok@175"
+          # Табличка у старта — графика страницы «тайл» (M5b); герой читает её (с M16e — два сообщения, второе — со
+          # значком клавиши [key=menu]), идёт к Пчеловоду (событие, созданное в редакторе: реплики текстом в данных),
+          # выбирает «Хочу!». Снимок — с ответом Пчеловода.
+          PRESS="up@10,right@30,ok@50,ok@160,ok@175,ok@178,ok@184"
           for k in $(seq 0 6); do PRESS="$PRESS,down@$((190 + 14 * k))"; done
           for k in $(seq 0 13); do PRESS="$PRESS,right@$((290 + 14 * k))"; done
           PRESS="$PRESS,ok@500,ok@600,ok@615"
@@ -1310,15 +1369,18 @@ jobs:
           WALK="right@10,right@24,right@38,right@52,right@66,up@90,up@104,up@118,up@132,up@146"
           rm -rf saves-auto saves-fast && mkdir -p saves-auto saves-fast
           echo '{ "format": "rccfrg.settings", "version": 1, "autoBattle": true, "battleSpeed": 1 }' > saves-auto/settings.json
-          echo '{ "format": "rccfrg.settings", "version": 1, "autoBattle": true, "battleSpeed": 3 }' > saves-fast/settings.json
+          echo '{ "format": "rccfrg.settings", "version": 1, "autoBattle": true, "battleSpeed": 3, "vibration": false }' \
+            > saves-fast/settings.json
           xvfb-run -a -s "-screen 0 1920x1080x24" \
             build/${{ matrix.preset }}/player/rccfrg-player --validation --size 1920x1080 --new-game --save-dir saves-auto \
             --press "$WALK" --steps 474 --screenshot effect-${{ matrix.preset }}.png 2>&1 | tee effect.log
           xvfb-run -a -s "-screen 0 1920x1080x24" \
             build/${{ matrix.preset }}/player/rccfrg-player --validation --size 1920x1080 --new-game --save-dir saves-fast \
             --press "$WALK" --steps 700 2>&1 | tee auto.log
-          # Броски и урон — от генератора PCG32 (M16c): Слайм B ходит после Енота и бьёт его на 14.
-          for line in "\[map\] Бой с группой 1" "\[battle\] Слайм B атакует!" "\[battle\] Енот получает 14 урона"; do
+          # Броски и урон — от генератора PCG32 (M16c): Слайм B ходит после Енота и бьёт его на 14. Удар по партии —
+          # вибрация (M16e): играют клавиатурой — вибрировать нечему; на скорости ×3 вибрация выключена в настройках.
+          for line in "\[map\] Бой с группой 1" "\[battle\] Слайм B атакует!" "\[battle\] Енот получает 14 урона" \
+                      "\[input\] Вибрация: сила 60 %, 166 мс — нечему вибрировать"; do
             if ! grep -q "$line" effect.log; then
               echo "::error::Нет строки «$line» в логе анимаций"
               exit 1
@@ -1326,7 +1388,8 @@ jobs:
           done
           # Победа без потерь — плагин «Награда за бой» (хук battleEnd, M6c) добавляет золото сверх награды.
           for line in "\[battle\] Автобой: Енот" "\[battle\] Победа!" "\[battle\] Окно наград" \
-                      "\[battle-reward\] победа без потерь над группой 1: +20 золота"; do
+                      "\[battle-reward\] победа без потерь над группой 1: +20 золота" \
+                      "\[input\] Вибрация: сила 60 %, 166 мс — выключена в настройках"; do
             if ! grep -q "$line" auto.log; then
               echo "::error::Нет строки «$line» в логе автобоя на скорости ×3"
               exit 1
@@ -1563,6 +1626,45 @@ jobs:
           fi
           if grep -E "^(WARNING|ERROR): \[(ui|event|player|game|input|plugin|record|replay)\]" controls-*.log; then
             echo "::error::Предупреждения в сценарии «Управление»"
+            exit 1
+          fi
+      - name: Подсказки кнопок — табличка с клавиатурой и геймпадом PlayStation, меню, «Скрыть» (M16e, --device gamepad:ps)
+        shell: bash
+        run: |
+          set -o pipefail
+          rm -rf saves-hint-* hints-*.log
+          player=build/${{ matrix.preset }}/player/rccfrg-player
+          # Табличка у старта: второе сообщение — «Нажмите [key=menu], чтобы открыть меню.»: с клавиатуры — клавиша Tab,
+          # с геймпадом PlayStation — его кнопка «Меню» (△). Под окном — строка подсказок «Дальше». Снимки — оба.
+          SIGN="up@10,right@30,ok@50,ok@160,ok@175,ok@178"
+          for device in keyboard gamepad:ps; do
+            name=${device/:/-}
+            xvfb-run -a -s "-screen 0 1920x1080x24" $player --validation --size 1920x1080 --new-game \
+              --save-dir saves-hint-$name --device $device --press "$SIGN" --steps 250 --log-level debug \
+              --screenshot hints-sign-$name-${{ matrix.preset }}.png 2>&1 | tee hints-sign-$name.log
+          done
+          grep -q "Сообщение: Нажмите \[Tab\], чтобы открыть меню." hints-sign-keyboard.log
+          grep -q "Сообщение: Нажмите \[△\], чтобы открыть меню." hints-sign-gamepad-ps.log
+          # Меню с геймпадом Xbox: строка подсказок «Выбрать», «Закрыть» внизу (снимок).
+          xvfb-run -a -s "-screen 0 1920x1080x24" $player --validation --size 1920x1080 --new-game \
+            --save-dir saves-hint-menu --device gamepad:xbox --press "menu@20" --steps 90 \
+            --screenshot hints-menu-${{ matrix.preset }}.png 2>&1 | tee hints-menu.log
+          # «Подсказки кнопок → Скрыть» (settings.json): строки нет, окно сообщения — у низа экрана; значок в тексте —
+          # как у «авто» (снимок).
+          mkdir -p saves-hint-hidden
+          echo '{ "format": "rccfrg.settings", "version": 1, "buttonHints": "hidden" }' > saves-hint-hidden/settings.json
+          xvfb-run -a -s "-screen 0 1920x1080x24" $player --validation --size 1920x1080 --new-game \
+            --save-dir saves-hint-hidden --press "$SIGN" --steps 250 --log-level debug \
+            --screenshot hints-hidden-${{ matrix.preset }}.png 2>&1 | tee hints-hidden.log
+          grep -q "Подсказки кнопок: hidden — строки подсказок нет" hints-hidden.log
+          grep -q "Сообщение: Нажмите \[Tab\], чтобы открыть меню." hints-hidden.log
+          for log in hints-*.log; do grep -q "Снимок кадра сохранён" $log; done
+          if grep -q "\[vulkan\]" hints-*.log; then
+            echo "::error::Слой проверки Vulkan сообщил об ошибках"
+            exit 1
+          fi
+          if grep -E "^(WARNING|ERROR): \[(ui|event|player|game|input|render)\]" hints-*.log; then
+            echo "::error::Предупреждения в сценарии «Подсказки кнопок»"
             exit 1
           fi
       - name: Искры в доме — частицы над очагом (M13a, автоматический ввод --press)
