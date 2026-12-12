@@ -336,6 +336,11 @@ private:
 // с ценой MP. Навыки «только в бою» и те, на которые не хватает MP, — серые.
 class SkillPage final : public Page {
 public:
+    void hints(const ScreenScene& screen, std::vector<HintItem>& out) const override {
+        Page::hints(screen, out);
+        out.push_back(hint(screen, {input::Action::PageUp, input::Action::PageDown}, "hint.actor", "Персонаж"));
+    }
+
     explicit SkillPage(int position) : m_position(position) {}
 
     void update(ScreenScene& screen) override {
@@ -487,6 +492,11 @@ private:
 
 class EquipPage final : public Page {
 public:
+    void hints(const ScreenScene& screen, std::vector<HintItem>& out) const override {
+        Page::hints(screen, out);
+        out.push_back(hint(screen, {input::Action::PageUp, input::Action::PageDown}, "hint.actor", "Персонаж"));
+    }
+
     explicit EquipPage(int position) : m_position(position) {}
 
     void update(ScreenScene& screen) override {
@@ -693,6 +703,11 @@ private:
 
 class StatusPage final : public Page {
 public:
+    void hints(const ScreenScene& screen, std::vector<HintItem>& out) const override {
+        out.push_back(hint(screen, input::Action::Cancel, "hint.back", "Назад"));
+        out.push_back(hint(screen, {input::Action::PageUp, input::Action::PageDown}, "hint.actor", "Персонаж"));
+    }
+
     explicit StatusPage(int position) : m_position(position) {}
 
     void update(ScreenScene& screen) override {
@@ -811,6 +826,11 @@ enum class Command { Items, Skills, Equip, Status, Formation, Save, Options, ToT
 
 class MainPage final : public Page {
 public:
+    void hints(const ScreenScene& screen, std::vector<HintItem>& out) const override {
+        out.push_back(hint(screen, input::Action::Ok, "hint.select", "Выбрать"));
+        out.push_back(hint(screen, input::Action::Cancel, "hint.close", "Закрыть"));
+    }
+
     void update(ScreenScene& screen) override {
         layout(screen);
         if (!m_inParty) {

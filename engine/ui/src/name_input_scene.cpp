@@ -240,6 +240,20 @@ std::string trimmed(std::string_view name) {
 
 class NameInputPage final : public Page {
 public:
+    // Строка подсказок (M16e): у сетки букв — свои действия; при наборе клавиши — у поля (пробел и буквы набирают),
+    // команды экрана видны и так — строка пуста.
+    void hints(const ScreenScene& screen, std::vector<HintItem>& out) const override {
+        if (m_mode != NameInputMode::Grid) {
+            return;
+        }
+        out.push_back(hint(screen, input::Action::Ok, "hint.select", "Выбрать"));
+        out.push_back(hint(screen, input::Action::Cancel, "hint.erase", "Стереть"));
+        out.push_back(hint(screen, input::Action::Menu, "hint.done", "Готово"));
+        if (m_grid.pageCount() > 1) {
+            out.push_back(hint(screen, {input::Action::PageUp, input::Action::PageDown}, "hint.page", "Страница"));
+        }
+    }
+
     explicit NameInputPage(data::NameInputCommand command) : m_command(command), m_field(command.maxLength) {}
 
     void update(ScreenScene& screen) override {

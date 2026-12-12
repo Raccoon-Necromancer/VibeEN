@@ -220,6 +220,23 @@ private:
 
 class BattlePage final : public Page {
 public:
+    // Строка подсказок (M16e): пока ход идёт сам — пусто; награды — «Дальше».
+    void hints(const ScreenScene& screen, std::vector<HintItem>& out) const override {
+        switch (m_mode) {
+        case Mode::Playing:
+            return;
+        case Mode::Rewards:
+            out.push_back(hint(screen, input::Action::Ok, "hint.next", "Дальше"));
+            return;
+        case Mode::Commands:
+            out.push_back(hint(screen, input::Action::Ok, "hint.select", "Выбрать"));
+            return;
+        default:
+            Page::hints(screen, out);
+            return;
+        }
+    }
+
     BattlePage(const ScreenEnv& env, data::BattleCommand command, std::function<void(BattleOutcome)> onFinish)
         : m_command(std::move(command)), m_onFinish(std::move(onFinish)), m_state(env.state),
           m_soundSubscription(subscribeSound(env)), m_musicSubscription(subscribeMusic(env)),
@@ -1543,6 +1560,7 @@ public:
         m_opaque = true;
         m_closeOnMenu = false;
         m_keepRoot = true;
+        m_hintBar = false; // окно «Поражение» — без строки подсказок (M16e)
         pushPage(std::make_unique<DefeatPage>(nullptr));
     }
 

@@ -956,6 +956,99 @@ void ButtonPrompts::draw(render::Renderer& renderer, render::TextRenderer* text,
     }
 }
 
+// --- строка подсказок ------------------------------------------------------------------------------------------
+
+std::vector<HintEntry> hintEntries(const ButtonPrompts& prompts, const input::Input& input,
+                                   std::span<const HintItem> items) {
+    const PromptStyle style = prompts.style(input);
+    std::vector<HintEntry> entries;
+    for (const HintItem& item : items) {
+        HintEntry entry;
+        for (const input::ActionId action : item.actions) {
+            PromptIcon icon = prompts.icon(style, action, input.bindings());
+            if (!icon.empty()) {
+                entry.icons.push_back(std::move(icon));
+            }
+        }
+        if (!entry.icons.empty()) {
+            entry.label = item.label;
+            entries.push_back(std::move(entry));
+        }
+    }
+    return entries;
+}
+
+float drawHintBar(render::Renderer& renderer, render::TextRenderer* text, ButtonPrompts& prompts,
+                  std::span<const HintEntry> entries, const render::RectF& rect, float unit, float opacity) {
+    if (entries.empty() || rect.width <= 0.0f || rect.height <= 0.0f || opacity <= 0.0f) {
+        return 0.0f;
+    }
+    const auto px = [unit](float logical) { return std::round(logical * unit); };
+    const float iconHeight = std::round(rect.height * 0.68f);
+    const int labelPixels = render::TextRenderer::pixelSizeFor(19.0f, unit);
+    const float iconGap = px(4.0f);
+    const float labelGap = px(7.0f);
+    const float itemGap = px(18.0f);
+    const float padX = px(12.0f);
+    // Ширина пунктов.
+    std::vector<float> widths;
+    for (const HintEntry& entry : entries) {
+        float width = 0.0f;
+        for (const PromptIcon& icon : entry.icons) {
+            width += prompts.width(icon, iconHeight, text) + iconGap;
+        }
+        width += labelGap - iconGap;
+        if (text != nullptr && !entry.label.empty()) {
+            width += text->lineWidth(entry.label, labelPixels);
+        }
+        widths.push_back(std::round(width));
+    }
+    // Пункты идут слева направо в порядке экрана; не помещаются — отбрасываются последние (менее важные идут дальше).
+    std::size_t count = entries.size();
+    const auto total = [&](std::size_t n) {
+        float sum = 0.0f;
+        for (std::size_t i = 0; i < n; ++i) {
+            sum += widths[i] + (i > 0 ? itemGap : 0.0f);
+        }
+        return sum + padX * 2.0f;
+    };
+    while (count > 0 && total(count) > rect.width) {
+        --count;
+    }
+    if (count == 0) {
+        return 0.0f;
+    }
+    const float barWidth = total(count);
+    const float barHeight = std::round(rect.height * 0.86f);
+    const float barX = std::round(rect.x + rect.width - barWidth);
+    const float barY = std::round(rect.y + (rect.height - barHeight) / 2.0f);
+    renderer.drawRect({barX, barY, barWidth, barHeight}, {0.03f, 0.04f, 0.07f, 0.62f * opacity});
+    float x = barX + padX;
+    const float iconY = std::round(rect.y + (rect.height - iconHeight) / 2.0f);
+    render::TextStyle style;
+    style.pixelSize = labelPixels;
+    style.color = faded({0.96f, 0.95f, 0.91f, 1.0f}, opacity);
+    style.shadow = true;
+    style.shadowColor = faded({0.0f, 0.0f, 0.0f, 0.6f}, opacity);
+    for (std::size_t i = 0; i < count; ++i) {
+        const HintEntry& entry = entries[i];
+        for (std::size_t k = 0; k < entry.icons.size(); ++k) {
+            const float width = prompts.width(entry.icons[k], iconHeight, text);
+            prompts.draw(renderer, text, entry.icons[k], {x, iconY, width, iconHeight}, opacity);
+            x += width + (k + 1 < entry.icons.size() ? iconGap : 0.0f);
+        }
+        x += labelGap;
+        if (text != nullptr && !entry.label.empty()) {
+            const render::FontMetrics metrics = text->metrics(labelPixels);
+            const float lineHeight = metrics.ascender + metrics.descender;
+            text->draw(entry.label, x, std::round(rect.y + (rect.height - lineHeight) / 2.0f), style);
+            x += text->lineWidth(entry.label, labelPixels);
+        }
+        x += itemGap;
+    }
+    return barWidth;
+}
+
 PromptArt makePromptArt() {
     PromptArt art;
     art.cell = kArtCell;

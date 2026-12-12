@@ -11,7 +11,8 @@
 - каждый ключ tr("…"), trf("…"), windowTitle("…") в коде редактора — есть в русской таблице;
 - тексты — не пустые, английские — без кириллицы (кроме ключей из ALLOW_CYRILLIC);
 - английский шаблон проекта (editor/template-en/data/strings/en.json) — со всеми текстами интерфейса
-  игры, у которых в движке русский текст по умолчанию (term("ключ", "текст") и таблица параметров), с
+  игры, у которых в движке русский текст по умолчанию (term("ключ", "текст"), hint(экран, действие, "ключ",
+  "текст") и таблица параметров), с
   теми же подстановками {target}, {0}…; без кириллицы; остальные его файлы — те же, что в русском
   шаблоне editor/template/, кроме текстов (полей TEMPLATE_TEXT_FIELDS).
 
@@ -43,6 +44,8 @@ DESC_TERM = re.compile(r'\bcore::(?:label|hint)\(\s*(' + LITERAL + r')')
 PLACEHOLDER = re.compile(r'\{(\d)\}')
 # Тексты интерфейса игры: term("ключ", "текст"…) и таблица параметров {data::Param::X, "param.x", "текст"}.
 GAME_TERM = re.compile(r'\bterm\(\s*(' + LITERAL + r')\s*,\s*((?:' + LITERAL + r'\s*)+)[,)]')
+# Подсказки строки внизу экранов (M16e): hint(screen, действие или {действия}, "ключ", "текст").
+GAME_HINT = re.compile(r'\bhint\(\s*\w+\s*,\s*(?:\{[^{}]*\}|[\w:]+)\s*,\s*(' + LITERAL + r')\s*,\s*((?:' + LITERAL + r'\s*)+)\)')
 GAME_PARAM = re.compile(r'\{\s*data::Param::\w+\s*,\s*(' + LITERAL + r')\s*,\s*(' + LITERAL + r')\s*\}')
 GAME_PLACEHOLDER = re.compile(r'\{(\w+)\}')
 TEMPLATE_DIR = REPO / "editor" / "template"
@@ -51,7 +54,7 @@ TEMPLATE_STRINGS = TEMPLATE_EN_DIR / "data" / "strings" / "en.json"
 # Поля, которыми английский шаблон отличается от русского: название, язык, имена, валюта.
 TEMPLATE_TEXT_FIELDS = {"title", "language", "name", "currency"}
 # Пространства ключей текстов интерфейса игры (editor/src/core/references.cpp: engineTermKey).
-GAME_SPACES = ("battle.", "menu.", "options.", "save.", "shop.", "term.", "title.", "param.")
+GAME_SPACES = ("battle.", "hint.", "menu.", "options.", "save.", "shop.", "term.", "title.", "param.")
 CYRILLIC = re.compile('[А-Яа-яЁё]')
 
 # Термины, которым кириллица нужна и в английской таблице: образец шрифта в окне «Ресурсы».
@@ -133,7 +136,7 @@ def game_terms(errors):
         if path.relative_to(REPO).parts[0] == 'editor':
             continue
         text = path.read_text(encoding='utf-8')
-        for regex in (GAME_TERM, GAME_PARAM):
+        for regex in (GAME_TERM, GAME_HINT, GAME_PARAM):
             for match in regex.finditer(text):
                 key = unescape(match.group(1))
                 ru = join_literals(match.group(2))

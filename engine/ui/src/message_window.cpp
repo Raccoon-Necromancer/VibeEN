@@ -215,9 +215,10 @@ void MessageWindow::computeLayout(const render::Viewport& viewport) {
         m_area ? *m_area
                : render::computeUiArea(viewport, m_metrics != nullptr ? *m_metrics : render::UiMetrics{}, kSafeWidth,
                                        kSafeHeight);
-    if (m_layoutValid && area == m_layoutArea && m_layoutSerial == m_serial) {
+    if (m_layoutValid && area == m_layoutArea && m_layoutSerial == m_serial && m_layoutHintBar == hintBar()) {
         return;
     }
+    m_layoutHintBar = hintBar();
     m_layoutArea = area;
     m_layoutViewport = viewport;
     m_layoutSerial = m_serial;
@@ -234,7 +235,8 @@ void MessageWindow::computeLayout(const render::Viewport& viewport) {
     const double safeX = area.x / scale;
     const double safeY = area.y / scale;
     const double margin = m_settings.margin;
-    const double bottom = safeY + safeHeight - margin;
+    // Под окном — строка подсказок (M16e), если она не скрыта в настройках: окно — над ней.
+    const double bottom = safeY + safeHeight - margin - (m_layoutHintBar ? kHintBarHeight : 0.0);
 
     l.padX = px(m_skin != nullptr ? m_skin->def.paddingX : 24);
     l.padY = px(m_skin != nullptr ? m_skin->def.paddingY : 16);
@@ -536,11 +538,36 @@ void MessageWindow::draw(render::Renderer& renderer, const gameplay::MessageMode
         m_layout.speaker = savedSpeaker;
     }
     const bool complete = m_typewriter.done();
-    if (!m_choices.empty() && complete && model.isOpen()) {
+    const bool choices = !m_choices.empty() && complete && model.isOpen();
+    if (choices) {
         drawChoices(renderer, opacity);
     } else if (hasText && model.isOpen() && (complete || m_typewriter.paused()) && opacity >= 1.0f) {
         drawNextArrow(renderer, opacity, alpha);
     }
+    if (model.isOpen() && (hasText || choices)) {
+        drawHints(renderer, opacity, choices);
+    }
+}
+
+void MessageWindow::drawHints(render::Renderer& renderer, float opacity, bool choices) {
+    if (!hintBar() || m_layout.scale <= 0.0f) {
+        return;
+    }
+    std::vector<HintItem> items;
+    if (choices) {
+        items.push_back({{input::actionId(input::Action::Ok)}, m_hintSelect});
+        if (m_cancelChoice >= 0) {
+            items.push_back({{input::actionId(input::Action::Cancel)}, m_hintCancel});
+        }
+    } else {
+        items.push_back({{input::actionId(input::Action::Ok)}, m_hintNext});
+    }
+    // Под окном сообщения (или под выбором без сообщения), по его правому краю.
+    const render::RectF& anchor = m_text.text.empty() ? m_layout.choices : m_layout.window;
+    const float height = std::round(kHintBarHeight * m_layout.scale);
+    const std::vector<HintEntry> entries = hintEntries(*m_prompts, m_input, items);
+    (void)drawHintBar(renderer, &m_textRenderer, *m_prompts, entries,
+                      {anchor.x, anchor.y + anchor.height, anchor.width, height}, m_layout.scale, opacity);
 }
 
 } // namespace rccfrg::ui

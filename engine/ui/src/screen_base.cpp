@@ -99,6 +99,27 @@ void ListWindow::draw(const UiPainter& painter, ScreenScene& screen, bool active
     }
 }
 
+// --- подсказки (M16e) ---
+
+void Page::hints(const ScreenScene& screen, std::vector<HintItem>& out) const {
+    out.push_back(hint(screen, input::Action::Ok, "hint.select", "Выбрать"));
+    out.push_back(hint(screen, input::Action::Cancel, "hint.back", "Назад"));
+}
+
+HintItem hint(const ScreenScene& screen, input::Action action, std::string_view key, std::string_view fallback) {
+    return {{input::actionId(action)}, screen.term(key, fallback)};
+}
+
+HintItem hint(const ScreenScene& screen, std::initializer_list<input::Action> actions, std::string_view key,
+              std::string_view fallback) {
+    HintItem item;
+    for (const input::Action action : actions) {
+        item.actions.push_back(input::actionId(action));
+    }
+    item.label = screen.term(key, fallback);
+    return item;
+}
+
 // --- ScreenScene ---
 
 void ScreenScene::start() {
@@ -177,6 +198,14 @@ void ScreenScene::draw(render::Renderer& renderer, double /*alpha*/) {
         renderer.beginUi();
     }
     m_area = ui().area(renderer.viewport());
+    // Строка подсказок (M16e) — полоса внизу области: страницы раскладываются над ней. Видна ли — по настройке игрока
+    // (не по устройству): раскладка окон и число строк списков от устройства не зависят.
+    const bool hintBar = m_hintBar && ui().prompts != nullptr && ui().prompts->barVisible() && m_area.unit > 0.0f;
+    float hintBarHeight = 0.0f;
+    if (hintBar) {
+        hintBarHeight = std::round(kHintBarHeight * m_area.unit);
+        m_area.height = std::max(0.0f, m_area.height - hintBarHeight);
+    }
     m_drawn = true;
     m_keyboardTop.reset();
     if (ui().metrics != nullptr && ui().metrics->screenKeyboardTop && m_area.unit > 0.0f) {
@@ -226,6 +255,21 @@ void ScreenScene::draw(render::Renderer& renderer, double /*alpha*/) {
                               {0.02f, 0.03f, 0.06f, 0.45f * opacity});
         }
         m_pages[i]->draw(painter, *this);
+    }
+    if (hintBar && !m_closing) {
+        std::vector<HintItem> items;
+        m_pages.back()->hints(*this, items);
+        // Пункты — между крестовиной и кнопками экранного геймпада, если он виден; от края — отступ окон.
+        const float margin = std::round(kMargin * m_area.unit);
+        float left = m_area.x + margin;
+        float right = m_area.x + m_area.width - margin;
+        if (m_padGap) {
+            left = std::max(left, m_area.x + m_padGap->first * m_area.unit + margin);
+            right = std::min(right, m_area.x + m_padGap->second * m_area.unit - margin);
+        }
+        const std::vector<HintEntry> entries = hintEntries(*ui().prompts, ui().input, items);
+        (void)drawHintBar(renderer, ui().text, *ui().prompts, entries,
+                          {left, m_area.y + m_area.height, right - left, hintBarHeight}, m_area.unit, opacity);
     }
 }
 

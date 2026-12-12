@@ -284,8 +284,9 @@ TEST_CASE("Настройки: экранный геймпад — размер,
         lab.press(Action::Down); // «Настройки»
     }
     lab.press(Action::Ok);
-    for (int i = 0; i < 11; ++i) {
-        lab.press(Action::Down); // «Экранный геймпад: размер» (после «Качества эффектов» и «Управления» — M16d)
+    for (int i = 0; i < 13; ++i) {
+        lab.press(Action::Down); // «Экранный геймпад: размер» (после «Управления» — M16d, «Подсказок кнопок» и
+                                 // «Вибрации» — M16e)
     }
     lab.press(Action::Right);
     lab.press(Action::Right);
@@ -318,6 +319,38 @@ TEST_CASE("Настройки: экранный геймпад — размер,
     CHECK(pad.elements[static_cast<std::size_t>(input::PadElement::Ok)] == data::PadPlacement{});
     lab.touch(926.0f, 388.0f);
     CHECK_FALSE(lab.input.virtualPadEditing());
+}
+
+TEST_CASE("Настройки (M16e): «Подсказки кнопок» — по кругу до «Скрыть», «Вибрация» — флажок") {
+    ScreenLab lab(1.0);
+    lab.open(ui::createMenuScene(lab.env()));
+    for (int i = 0; i < 6; ++i) {
+        lab.press(Action::Down); // «Настройки»
+    }
+    lab.press(Action::Ok);
+    for (int i = 0; i < 11; ++i) {
+        lab.press(Action::Down); // «Подсказки кнопок» — после «Управления»
+    }
+    data::Settings& settings = lab.flow.settings();
+    CHECK(settings.buttonHints == data::ButtonHints::Auto);
+    lab.press(Action::Right);
+    CHECK(settings.buttonHints == data::ButtonHints::Keyboard);
+    lab.press(Action::Left);
+    lab.press(Action::Left); // у края — стоит
+    CHECK(settings.buttonHints == data::ButtonHints::Auto);
+    for (int i = 0; i < 5; ++i) {
+        lab.press(Action::Ok); // «действие» — по кругу
+    }
+    CHECK(settings.buttonHints == data::ButtonHints::Hidden);
+    lab.press(Action::Ok);
+    CHECK(settings.buttonHints == data::ButtonHints::Auto);
+
+    lab.press(Action::Down); // «Вибрация»
+    CHECK(settings.vibration);
+    lab.press(Action::Ok);
+    CHECK_FALSE(settings.vibration);
+    lab.press(Action::Right);
+    CHECK(settings.vibration);
 }
 
 TEST_CASE("Настройки → Управление (M16d): захват клавиши и кнопки, обмен, «меню» не закрывает, выход, «Сбросить»") {

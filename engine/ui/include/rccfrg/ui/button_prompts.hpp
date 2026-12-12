@@ -198,6 +198,33 @@ private:
     std::vector<std::uint8_t> m_sheetFilled;
 };
 
+// --- строка подсказок (M16e) ---
+
+// Высота строки подсказок, лп интерфейса: экраны и окно сообщений оставляют под неё место, пока она видна
+// (ButtonPrompts::barVisible) — от этого зависит только настройка игрока, а не устройство.
+inline constexpr float kHintBarHeight = 38.0f;
+
+// Пункт строки: значки действий подряд («Q E Персонаж») и подпись.
+struct HintItem {
+    std::vector<input::ActionId> actions;
+    std::string label;
+};
+
+// Пункты, которые видны на устройстве сейчас, с их значками: у пункта без единого значка (листание на экранном
+// геймпаде) — пусто.
+struct HintEntry {
+    std::vector<PromptIcon> icons;
+    std::string label;
+};
+[[nodiscard]] std::vector<HintEntry> hintEntries(const ButtonPrompts& prompts, const input::Input& input,
+                                                 std::span<const HintItem> items);
+
+// Строка подсказок в прямоугольнике rect (пиксели прохода UI): пункты по порядку (главные — первыми) прижаты к правому
+// краю на тёмной подложке; не помещаются все — уходят последние. unit — пикселей на лп. Возвращает ширину нарисованного
+// (0 — ничего).
+float drawHintBar(render::Renderer& renderer, render::TextRenderer* text, ButtonPrompts& prompts,
+                  std::span<const HintEntry> entries, const render::RectF& rect, float unit, float opacity = 1.0f);
+
 // Поле расстояний форм и знаков значков: один байт на пиксель (render::kSdfEdge — контур, внутри — больше).
 struct PromptArt {
     int width = 0;

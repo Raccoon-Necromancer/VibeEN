@@ -19,6 +19,7 @@ class Input;
 namespace rccfrg::ui {
 
 class VirtualGamepad;
+class ButtonPrompts;
 
 // Звуки интерфейса: полные пути (как для core::readFile); пустой — без звука.
 struct UiSounds {
@@ -60,6 +61,8 @@ struct UiContext {
     // Есть экранная клавиатура (телефон; на компьютере — с флагом плеера --screen-keyboard, M16b): экран ввода имени
     // набирает ею, а в сетке букв есть команда «Клавиатура». Где она на экране — UiMetrics::screenKeyboardTop.
     bool screenKeyboard = false;
+    // Значки кнопок и строка подсказок внизу экранов (M16e); nullptr — без строки.
+    ButtonPrompts* prompts = nullptr;
 
     void play(const std::string& sound, float volume = 1.0f) const;
 

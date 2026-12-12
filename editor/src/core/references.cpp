@@ -736,8 +736,8 @@ std::vector<DataSite> stringKeyUses(EditorProject& project, std::string_view key
 }
 
 bool engineTermKey(std::string_view key) {
-    constexpr std::string_view kSpaces[] = {"battle.", "menu.", "options.", "save.",
-                                            "shop.",   "term.", "title.",   "param."};
+    constexpr std::string_view kSpaces[] = {"battle.", "hint.", "menu.",  "options.", "save.",
+                                            "shop.",   "term.", "title.", "param."};
     return std::any_of(std::begin(kSpaces), std::end(kSpaces),
                        [&](std::string_view space) { return key.starts_with(space); });
 }

@@ -541,6 +541,11 @@ private:
 
 class SettingsPage final : public Page {
 public:
+    void hints(const ScreenScene& screen, std::vector<HintItem>& out) const override {
+        out.push_back(hint(screen, {input::Action::Left, input::Action::Right}, "hint.change", "Изменить"));
+        out.push_back(hint(screen, input::Action::Cancel, "hint.back", "Назад"));
+    }
+
     void update(ScreenScene& screen) override {
         layout(screen);
         GameFlow* flow = screen.env().flow;
@@ -606,6 +611,8 @@ private:
         UiScale,
         Effects,
         Controls,
+        Hints,
+        Rumble,
         PadSize,
         PadTransparency,
         PadLayout,
@@ -630,6 +637,7 @@ private:
             result.push_back(Effects);
         }
         result.push_back(Controls); // раскладка игрока (M16d)
+        result.insert(result.end(), {Hints, Rumble}); // подсказки кнопок и вибрация (M16e)
         if (screen.ui().virtualGamepad != nullptr) {
             result.insert(result.end(), {PadSize, PadTransparency, PadLayout});
         }
@@ -671,6 +679,10 @@ private:
             return screen.term("options.effects", "Качество эффектов");
         case Controls:
             return screen.term("options.controls", "Управление");
+        case Hints:
+            return screen.term("options.buttonHints", "Подсказки кнопок");
+        case Rumble:
+            return screen.term("options.vibration", "Вибрация");
         case PadSize:
             return screen.term("options.padSize", "Экранный геймпад: размер");
         case PadTransparency:
@@ -707,6 +719,12 @@ private:
         case Controls:
             return screen.term("options.controlsHelp",
                                "«Действие» — клавиши клавиатуры и кнопки геймпада для каждого действия.");
+        case Hints:
+            return screen.term("options.buttonHintsHelp",
+                               "Значки клавиш и кнопок на экране. «Авто» — того устройства, которым играете.");
+        case Rumble:
+            return screen.term("options.vibrationHelp",
+                               "Вибрация геймпада, а с экранным геймпадом — телефона: удары в бою, события игры.");
         case PadSize:
             return screen.term("options.padSizeHelp", "Размер всего экранного геймпада.");
         case PadTransparency:
@@ -766,6 +784,24 @@ private:
         case Controls:
             return s.controls.empty() ? screen.term("options.controlsDefault", "Обычное")
                                       : screen.term("options.controlsCustom", "Своё");
+        case Hints:
+            switch (s.buttonHints) {
+            case data::ButtonHints::Keyboard:
+                return screen.term("options.hintsKeyboard", "Клавиатура");
+            case data::ButtonHints::Xbox:
+                return "Xbox";
+            case data::ButtonHints::PlayStation:
+                return "PlayStation";
+            case data::ButtonHints::Nintendo:
+                return "Nintendo";
+            case data::ButtonHints::Hidden:
+                return screen.term("options.hintsHidden", "Скрыть");
+            case data::ButtonHints::Auto:
+                break;
+            }
+            return screen.term("options.auto", "Авто");
+        case Rumble:
+            return onOff(s.vibration);
         case PadSize:
             return times(s.virtualGamepad.size);
         case PadTransparency:
@@ -870,6 +906,19 @@ private:
                 static_cast<data::EffectsQuality>(std::clamp(next, 0, static_cast<int>(data::EffectsQuality::Low)));
             break;
         }
+        case Hints: {
+            // Авто → клавиатура → Xbox → PlayStation → Nintendo → скрыть; «действие» — по кругу.
+            int next = static_cast<int>(s.buttonHints) + delta;
+            if (byOk && next > static_cast<int>(data::ButtonHints::Hidden)) {
+                next = 0;
+            }
+            s.buttonHints =
+                static_cast<data::ButtonHints>(std::clamp(next, 0, static_cast<int>(data::ButtonHints::Hidden)));
+            break;
+        }
+        case Rumble:
+            s.vibration = !s.vibration;
+            break;
         case PadSize:
             tenths(s.virtualGamepad.size, 0.8, 1.4);
             break;
@@ -1071,6 +1120,7 @@ public:
         m_opaque = true;
         m_closeOnMenu = false;
         m_keepRoot = true;
+        m_hintBar = false; // титул — без строки подсказок (M16e)
         pushPage(std::make_unique<TitlePage>());
     }
 

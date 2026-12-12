@@ -73,6 +73,13 @@ public:
         m_prompts = prompts;
         m_layoutValid = false;
     }
+    // Подписи строки подсказок под окном (M16e; она видна, пока не скрыта в настройках): «Дальше» у сообщения,
+    // «Выбрать» и «Отмена» у выбора.
+    void setHintLabels(std::string next, std::string select, std::string cancel) {
+        m_hintNext = std::move(next);
+        m_hintSelect = std::move(select);
+        m_hintCancel = std::move(cancel);
+    }
 
     // Раскладка в заданной области вместо безопасной области экрана (предпросмотр в редакторе):
     // прямоугольник — в координатах прохода UI, unit — пикселей на лп интерфейса (как у
@@ -124,6 +131,9 @@ private:
     void drawText(render::Renderer& renderer, float opacity);
     void drawChoices(render::Renderer& renderer, float opacity);
     void drawNextArrow(render::Renderer& renderer, float opacity, double alpha);
+    // Строка подсказок под окном (M16e); hasText — окно сообщения на экране, choices — выбор на экране.
+    void drawHints(render::Renderer& renderer, float opacity, bool choices);
+    [[nodiscard]] bool hintBar() const noexcept { return m_prompts != nullptr && m_prompts->barVisible(); }
     [[nodiscard]] render::Color skinColor(std::string_view name, render::Color fallback) const;
     void play(const std::string& sound, float volume = 1.0f);
 
@@ -143,6 +153,10 @@ private:
     std::vector<MarkedText> m_choices;
     int m_cancelChoice = -1;
     ButtonPrompts* m_prompts = nullptr;
+    std::string m_hintNext = "Дальше";
+    std::string m_hintSelect = "Выбрать";
+    std::string m_hintCancel = "Отмена";
+    bool m_layoutHintBar = false; // раскладка посчитана со строкой подсказок под окном
     // Значки текста и выбора, по которым считана раскладка: другое устройство или раскладка — новая раскладка окна.
     std::vector<PromptIcon> m_icons;
     std::vector<std::vector<PromptIcon>> m_choiceIcons;

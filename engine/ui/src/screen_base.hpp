@@ -6,6 +6,7 @@
 #include <rccfrg/gameplay/party.hpp>
 #include <rccfrg/input/input.hpp>
 #include <rccfrg/render/renderer.hpp>
+#include <rccfrg/ui/button_prompts.hpp>
 #include <rccfrg/ui/screens.hpp>
 #include <rccfrg/ui/selectable_list.hpp>
 #include <rccfrg/ui/ui_kit.hpp>
@@ -13,6 +14,7 @@
 #include <algorithm>
 #include <cstdint>
 #include <functional>
+#include <initializer_list>
 #include <memory>
 #include <optional>
 #include <string>
@@ -45,7 +47,15 @@ public:
     [[nodiscard]] virtual bool overlay() const { return false; }
     // «Меню» сейчас не закрывает экран (захват клавиши на экране «Управление», M16d).
     [[nodiscard]] virtual bool blocksMenu() const { return false; }
+    // Строка подсказок внизу экрана (M16e): пункты по порядку, главные — первыми. По умолчанию — «Выбрать» и «Назад».
+    virtual void hints(const ScreenScene& screen, std::vector<HintItem>& out) const;
 };
+
+// Пункт строки подсказок: действие и подпись по ключу строк (или запасная).
+[[nodiscard]] HintItem hint(const ScreenScene& screen, input::Action action, std::string_view key,
+                            std::string_view fallback);
+[[nodiscard]] HintItem hint(const ScreenScene& screen, std::initializer_list<input::Action> actions,
+                            std::string_view key, std::string_view fallback);
 
 // Окно со списком: рамка, пункты, курсор, стрелки прокрутки.
 class ListWindow {
@@ -200,6 +210,8 @@ protected:
     bool m_opaque = false;
     // Последнюю страницу «отмена» не закрывает (титул).
     bool m_keepRoot = false;
+    // Строка подсказок внизу (M16e): у титула и окна «Поражение» её нет.
+    bool m_hintBar = true;
     // Контекст ввода экрана (M16a): меню, магазин, сохранения, титул — «меню», бой — «бой».
     input::Context m_inputContextKind = input::Context::Menu;
 
