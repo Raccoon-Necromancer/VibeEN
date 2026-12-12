@@ -110,6 +110,12 @@ void applyLayer(input::Bindings& bindings, std::span<const GameAction> actions,
             } else if (button != input::kNoButton && input::systemButton(button)) {
                 problem(i, core::msg("controls.systemButton", "кнопка \"{0}\" — системная, её не переназначить",
                                      *binding.button));
+            } else if (button == input::kNoButton && *action < input::kActionCount &&
+                       input::buttonRemappable(*action)) {
+                // Как у игрока: у встроенного действия кнопку только меняют — без неё геймпад его не нажмёт.
+                problem(i, core::msg("controls.keepButton",
+                                     "у встроенного действия \"{0}\" кнопку геймпада не снять — только поменять",
+                                     binding.action));
             } else if (!bindings.assignButton(*action, button)) {
                 problem(i,
                         core::msg("controls.noButton",

@@ -2233,6 +2233,7 @@
     "assets.wavLarge": "{0} — WAV {1} MB: a large file (the game keeps it in memory whole) — convert it to Ogg Vorbis (“Assets” → “Convert to Ogg”)",
     "assets.notConvertible": "{0}: only sound in assets/ can be converted to Ogg",
     "controls.fixedAction": "action \"{0}\" cannot be remapped",
+    "controls.keepButton": "the gamepad button of built-in action \"{0}\" cannot be removed, only swapped",
     "controls.noButton": "action \"{0}\" has no gamepad button (the D-pad is a system one)",
     "controls.systemButton": "button \"{0}\" is a system one and cannot be remapped",
     "controls.systemKey": "key \"{0}\" is a system one and cannot be remapped",

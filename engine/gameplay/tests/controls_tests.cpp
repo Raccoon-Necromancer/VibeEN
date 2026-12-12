@@ -117,15 +117,18 @@ TEST_CASE("Раскладка по слоям (M16d): плагин — если 
                                                 {"ok", std::vector<std::string>{"return", "???"}, std::nullopt},
                                                 {"up", std::nullopt, std::string("north")},
                                                 {"debug", std::vector<std::string>{"g"}, std::nullopt},
-                                                {"cancel", std::nullopt, std::string("start")}},
+                                                {"cancel", std::nullopt, std::string("start")},
+                                                {"menu", std::nullopt, std::string()}},
                &problems);
-    REQUIRE(problems.size() == 6);
+    REQUIRE(problems.size() == 7);
     CHECK(problems[0].index == 0);
     CHECK(problems[1].index == 1); // return — системная
     CHECK(problems[2].index == 1); // ??? — нет такой
     CHECK(problems[3].index == 2); // у направления кнопки нет
     CHECK(problems[4].index == 3); // debug не переназначается
     CHECK(problems[5].index == 4); // start — системная
+    CHECK(problems[6].index == 5); // у встроенного кнопку не снять — только поменять
+    CHECK(odd.button(input::actionId(input::Action::Menu)) == SDL_GAMEPAD_BUTTON_NORTH);
     CHECK(odd.keys(kOk)[0] == SDL_SCANCODE_UNKNOWN); // «действию» — пустые клавиши (Enter остаётся системной)
 
     data::ControlsDef controls;
