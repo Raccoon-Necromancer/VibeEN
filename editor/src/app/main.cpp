@@ -8,6 +8,8 @@
 //   --event ID          открыть событие текущей карты в окне «Событие» (снимки проверок)
 //   --new-command ID    вместе с --event: форма новой команды ID (name-input, text…) в конце страницы, как из палитры
 //                       (снимки проверок, M16a)
+//   --command N         вместе с --event: форма команды N страницы (с 1) — с предпросмотром сообщения (снимки
+//                       проверок, M16e)
 //   --map-properties    открыть окно «Свойства карты» текущей карты (снимки проверок)
 //   --database S[:ID]   открыть раздел базы данных (actors, items, system, names, common-events…) и запись ID —
 //                       там, где раздел теперь лежит (M14a: animations, particles — «Графика»)
@@ -125,6 +127,8 @@ int main(int argc, char** argv) {
             options.event = std::atoi(argv[++i]);
         } else if (arg == "--new-command" && hasValue) {
             options.newCommand = argv[++i];
+        } else if (arg == "--command" && hasValue) {
+            options.command = std::atoi(argv[++i]);
         } else if (arg == "--map-properties") {
             options.mapProperties = true;
         } else if (arg == "--database" && hasValue) {

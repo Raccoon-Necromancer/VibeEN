@@ -277,6 +277,14 @@ void EditorApp::drawEventPanel() {
         openCommandForm(path, pagePointer / "commands", commands != nullptr ? commands->size() : 0,
                         defaultCommand(id, commandDefaults()), true);
     }
+    if (m_options.command > 0) {
+        // Проверки CI (M16e): форма команды страницы с этим номером — как двойной щелчок по ней.
+        const auto number = static_cast<std::size_t>(std::exchange(m_options.command, -1));
+        const JsonDocument* commands = fieldOf(page, "commands");
+        if (commands != nullptr && commands->is_array() && number <= commands->size()) {
+            openCommandForm(path, pagePointer / "commands", number - 1, (*commands)[number - 1], false);
+        }
+    }
 
     // Широкая панель — настройки слева, команды справа; узкая — друг под другом.
     const float width = ImGui::GetContentRegionAvail().x;

@@ -86,6 +86,7 @@ struct EditorOptions {
     std::string screenshot; // снимок окна последнего кадра
     int event = 0; // открыть событие текущей карты в окне «Событие»
     std::string newCommand; // с event: открыть форму новой команды этого вида в конце страницы (M16a)
+    int command = -1; // с event: открыть форму команды страницы с этим номером (с 1; M16e, предпросмотр [key=…])
     bool mapProperties = false; // открыть окно «Свойства карты» (снимки проверок, M10)
     std::string database; // открыть раздел БД "items" или запись "items:3" — там, где раздел теперь лежит (M14a)
     std::string window; // открыть окно разделов "gameplay", раздел "gameplay:battle" или запись "graphics:particles:1"
