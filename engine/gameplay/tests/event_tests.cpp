@@ -1,4 +1,5 @@
 #include <rccfrg/gameplay/event_interpreter.hpp>
+#include <rccfrg/gameplay/events.hpp>
 
 #include <SDL3/SDL.h>
 
@@ -137,6 +138,22 @@ TEST_CASE("wait: событие ждёт заданное число шагов"
     CHECK(f.interpreter.running());
     f.interpreter.update(); // 3: ожидание закончилось
     CHECK(f.state.variable(1) == 2);
+    CHECK_FALSE(f.interpreter.running());
+}
+
+TEST_CASE("rumble (M16e): вибрация — событие шины, событие не ждёт") {
+    Fixture f;
+    std::vector<RumbleRequested> requests;
+    const core::Subscription subscription =
+        core::events().subscribe<RumbleRequested>([&](const RumbleRequested& r) { requests.push_back(r); });
+    const data::MapEventDef event = eventFrom(R"([ { "commands": [
+      { "cmd": "rumble", "power": 80, "frames": 30 }, { "cmd": "set-var", "id": 1, "value": 1 } ] } ])");
+    f.start(event);
+    f.interpreter.update();
+    REQUIRE(requests.size() == 1);
+    CHECK(requests[0].power == 80);
+    CHECK(requests[0].frames == 30);
+    CHECK(f.state.variable(1) == 1);
     CHECK_FALSE(f.interpreter.running());
 }
 

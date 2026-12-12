@@ -366,3 +366,47 @@ TEST_CASE("Настройки: раскладка игрока (M16d) — тол
     REQUIRE_MESSAGE(odd.ok(), odd.error);
     CHECK(odd.value->controls.size() == 1);
 }
+
+TEST_CASE("Команда rumble (M16e): сила 1–100 % и время 1–600 шагов") {
+    const auto parse = [](const char* command) {
+        return parseMap(bytes(std::string(R"({ "format": "rccfrg.map", "version": 3, "id": "m", "width": 1,
+          "height": 1, "tilemaps": [], "layers": [ { "name": "g", "tiles": [-1] } ],
+          "events": [ { "id": 1, "x": 0, "y": 0, "pages": [ { "commands": [ )") +
+                              command + " ] } ] } ] }"),
+                        "m.json");
+    };
+    const auto map = parse(R"({ "cmd": "rumble", "power": 90, "frames": 30 }, { "cmd": "rumble" })");
+    REQUIRE_MESSAGE(map.ok(), map.error);
+    const CommandList& c = map.value->events.at(0).pages.at(0).commands;
+    CHECK(std::get<RumbleCommand>(c.at(0).body).power == 90);
+    CHECK(std::get<RumbleCommand>(c.at(0).body).frames == 30);
+    CHECK(std::get<RumbleCommand>(c.at(1).body).power == 60);
+    CHECK(std::get<RumbleCommand>(c.at(1).body).frames == 20);
+    CHECK(commandName(c.at(0)) == "rumble");
+    CHECK_FALSE(parse(R"({ "cmd": "rumble", "power": 0 })").ok());
+    CHECK_FALSE(parse(R"({ "cmd": "rumble", "power": 101 })").ok());
+    CHECK_FALSE(parse(R"({ "cmd": "rumble", "frames": 601 })").ok());
+}
+
+TEST_CASE("Настройки (M16e): подсказки кнопок и вибрация") {
+    const auto parsed = parseSettings(bytes(R"({ "format": "rccfrg.settings", "version": 1,
+      "buttonHints": "playstation", "vibration": false })"),
+                                      "settings.json");
+    REQUIRE_MESSAGE(parsed.ok(), parsed.error);
+    CHECK(parsed.value->buttonHints == ButtonHints::PlayStation);
+    CHECK_FALSE(parsed.value->vibration);
+    const auto again = parseSettings(bytes(serializeSettings(*parsed.value)), "settings.json");
+    REQUIRE_MESSAGE(again.ok(), again.error);
+    CHECK(*again.value == *parsed.value);
+
+    // По умолчанию — «авто» и с вибрацией; в файл они не пишутся.
+    const Settings defaults;
+    CHECK(defaults.buttonHints == ButtonHints::Auto);
+    CHECK(defaults.vibration);
+    const std::string text = serializeSettings(defaults);
+    CHECK_FALSE(contains(text, "buttonHints"));
+    CHECK_FALSE(contains(text, "vibration"));
+    CHECK(contains(
+        parseSettings(bytes(R"({ "format": "rccfrg.settings", "version": 1, "buttonHints": "sega" })"), "s.json").error,
+        "«buttonHints»"));
+}

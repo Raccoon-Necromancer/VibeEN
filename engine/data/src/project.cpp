@@ -152,6 +152,14 @@ LoadResult<ProjectDef> parseProject(std::span<const std::uint8_t> bytes, std::st
             project.titleScreen.image = stringField(*title, "image", "titleScreen", {});
             project.titleScreen.music = stringField(*title, "music", "titleScreen", {});
         }
+        if (const Json* prompts = optionalField(document, "buttonPrompts")) {
+            requireObject(*prompts, "buttonPrompts");
+            project.buttonPrompts.image =
+                asNonEmptyString(field(*prompts, "image", "buttonPrompts"), "buttonPrompts.image");
+            if (const Json* cell = optionalField(*prompts, "cell")) {
+                project.buttonPrompts.cell = asIntInRange(*cell, "buttonPrompts.cell", kMinPromptCell, kMaxPromptCell);
+            }
+        }
         if (const Json* plugins = optionalField(document, "plugins")) {
             // Строка — включённый плагин с параметрами по умолчанию; объект — { "id", "enabled", "params" }.
             requireArray(*plugins, "plugins");

@@ -719,6 +719,7 @@ TEST_CASE("Состояния, особенности, эффекты, навы�
     CHECK(system.value->element("nature")->name == "nature");
     CHECK(system.value->battle.knockoutState == 1);
     CHECK(system.value->battle.slipDeathOnMap);
+    CHECK(system.value->battle.rumbleOnHit); // M16e: по умолчанию — с вибрацией
 }
 
 TEST_CASE("Ошибки разбора и ссылок M4b") {

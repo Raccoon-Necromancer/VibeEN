@@ -218,6 +218,11 @@ constexpr std::string_view kScreenShakeKeys[] = {"cmd", "power", "speed", "frame
 constexpr FieldDesc kScreenShakeFields[] = {number("power", "shakePower", 1, 9), number("speed", "shakeSpeed", 1, 9),
                                             number("frames", "frames", 0, 3600), field("wait", K::Bool, "waitEnd")};
 
+// Вибрация (M16e): сила в процентах и время в шагах; событие не ждёт.
+constexpr std::string_view kRumbleKeys[] = {"cmd", "power", "frames"};
+constexpr FieldDesc kRumbleFields[] = {number("power", "rumblePower", 1, 100),
+                                       number("frames", "frames", 1, data::kMaxRumbleFrames)};
+
 constexpr std::string_view kParallaxKeys[] = {"cmd", "layer", "image", "scrollX", "scrollY", "autoX", "autoY"};
 constexpr FieldDesc kParallaxFields[] = {
     number("layer", "parallaxLayer", 1, static_cast<int>(data::kMaxParallaxLayers)),
@@ -288,6 +293,7 @@ const CommandDesc kTable[] = {
     {"camera", G::Map, kCameraFields, F::None, false, kCameraKeys},
     {"camera-zoom", G::Map, kCameraZoomFields, F::None, false, kCameraZoomKeys},
     {"screen-shake", G::Map, kScreenShakeFields, F::None, false, kScreenShakeKeys},
+    {"rumble", G::Map, kRumbleFields, F::None, false, kRumbleKeys},
     {"parallax", G::Map, kParallaxFields, F::None, false, kParallaxKeys},
     {"time", G::Map, kTimeFields, F::None, false, kTimeKeys},
     {"light", G::Map, kLightFields, F::None, false, kLightKeys},
@@ -768,6 +774,9 @@ JsonDocument fullDefaultCommand(std::string_view id, const CommandDefaults& defa
         c["speed"] = 5;
         c["frames"] = 60;
         c["wait"] = false;
+    } else if (id == "rumble") {
+        c["power"] = 60;
+        c["frames"] = 20;
     } else if (id == "time") {
         c["mode"] = "set";
         c["hour"] = 7;
@@ -1325,6 +1334,9 @@ std::string commandSummary(const JsonDocument& command, const SummaryContext& co
         details = format(context, "summary.shake",
                          {std::to_string(intOr(command, "power", 5)), std::to_string(intOr(command, "speed", 5))}) +
                   ", " + framesWait(command, 60, context);
+    } else if (id == "rumble") {
+        details = format(context, "summary.rumble", {std::to_string(intOr(command, "power", 60))}) + ", " +
+                  format(context, "summary.frames", {std::to_string(intOr(command, "frames", 20))});
     } else if (id == "parallax") {
         const std::string image = stringOr(command, "image");
         details = format(context, "summary.parallaxLayer", {std::to_string(intOr(command, "layer", 1))}) + " ";

@@ -1169,6 +1169,13 @@ EventCommand parseScreenShake(const Json& object, const std::string& path, Parse
     return {command};
 }
 
+EventCommand parseRumble(const Json& object, const std::string& path, ParseContext&) {
+    RumbleCommand command;
+    command.power = intRange(object, "power", path, 1, 100, 60);
+    command.frames = intRange(object, "frames", path, 1, kMaxRumbleFrames, 20);
+    return {command};
+}
+
 EventCommand parseParallax(const Json& object, const std::string& path, ParseContext&) {
     ParallaxCommand command;
     command.layer = intRange(object, "layer", path, 1, static_cast<int>(kMaxParallaxLayers), 1);
@@ -1337,6 +1344,7 @@ constexpr CommandEntry kCommands[] = {
     {"stop-sounds", parseStopSounds},
     {"audio-effect", parseAudioEffect},
     {"name-input", parseNameInput},
+    {"rumble", parseRumble},
 };
 
 // Порядок таблицы — порядок видов EventCommand::body: по номеру вида — имя команды (commandName).

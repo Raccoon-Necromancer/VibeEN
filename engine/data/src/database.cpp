@@ -792,6 +792,7 @@ BattleSystemDef parseBattleSystem(const Json& object, const std::string& path) {
     battle.background = stringField(object, "background", path, {});
     battle.knockoutState = intRange(object, "knockoutState", path, 1, kMaxRecordId, 0);
     battle.slipDeathOnMap = boolField(object, "slipDeathOnMap", path, false);
+    battle.rumbleOnHit = boolField(object, "rumbleOnHit", path, true);
     battle.attackAnimation = intRange(object, "attackAnimation", path, 0, kMaxRecordId, 0);
     battle.music = stringField(object, "music", path, {});
     battle.defeatMusic = stringField(object, "defeatMusic", path, {});

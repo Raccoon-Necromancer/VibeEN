@@ -401,6 +401,7 @@ std::vector<AssetRef> collectAssetRefs(const GameData& game, const ProjectFiles&
     }
     c.add(project.titleScreen.image, AssetKind::Image, pf, "titleScreen.image");
     c.add(project.titleScreen.music, AssetKind::Audio, pf, "titleScreen.music");
+    c.add(project.buttonPrompts.image, AssetKind::Image, pf, "buttonPrompts.image"); // свой лист подсказок (M16e)
     c.add(project.sounds.cursor, AssetKind::Audio, pf, "sounds.cursor");
     c.add(project.sounds.ok, AssetKind::Audio, pf, "sounds.ok");
     c.add(project.sounds.cancel, AssetKind::Audio, pf, "sounds.cancel");

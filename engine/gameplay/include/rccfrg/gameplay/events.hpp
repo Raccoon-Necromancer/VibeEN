@@ -163,6 +163,16 @@ struct TextEntered {
 RCCFRG_REFLECT(TextEntered, core::since(7), core::hint("игрок ввёл имя персонажа («Ввод имени»)"),
                RCCFRG_FIELD(actorId), RCCFRG_FIELD(text))
 
+// Вибрация (M16e): команда «Вибрация» (событие на карте и в бою), удар по бойцу партии в бою, input.rumble плагинов.
+// Сила — проценты (1–100), время — шаги логики. Трясёт плеер, подписавшись: геймпад, которым играют, или телефон
+// (input::Input::rumble), если вибрация не выключена в настройках игрока. Только отклик — на логику не влияет. Только
+// внутри движка.
+struct RumbleRequested {
+    int power = 60;
+    int frames = 20;
+};
+RCCFRG_REFLECT(RumbleRequested, RCCFRG_FIELD(power), RCCFRG_FIELD(frames))
+
 // Бой просит звук или музыку (команды боевых событий): играет экран боя, подписавшись. Только внутри движка.
 struct BattleSound {
     data::PlaySoundCommand command;

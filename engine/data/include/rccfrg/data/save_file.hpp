@@ -128,6 +128,14 @@ RCCFRG_ENUM(EffectsQuality, {EffectsQuality::Auto, "auto"}, {EffectsQuality::Hig
 // Доля частиц качества (resolveEffectsQuality уже сделан): 1, 0.6, 0.3.
 [[nodiscard]] double particleDensity(EffectsQuality quality) noexcept;
 
+// Подсказки кнопок (M16e, настройка игрока): «авто» — значки устройства, которым играют (клавиатура, семейство
+// геймпада, экранный геймпад); клавиатура, Xbox, PlayStation, Nintendo — всегда эти; «скрыть» — без строки подсказок
+// (значки в тексте сообщений остаются — как «авто»).
+enum class ButtonHints : std::uint8_t { Auto, Keyboard, Xbox, PlayStation, Nintendo, Hidden };
+RCCFRG_ENUM(ButtonHints, {ButtonHints::Auto, "auto"}, {ButtonHints::Keyboard, "keyboard"}, {ButtonHints::Xbox, "xbox"},
+            {ButtonHints::PlayStation, "playstation"}, {ButtonHints::Nintendo, "nintendo"},
+            {ButtonHints::Hidden, "hidden"})
+
 struct Settings {
     int masterVolume = 100;
     int musicVolume = 100;
@@ -143,6 +151,9 @@ struct Settings {
     VirtualGamepadSettings virtualGamepad;
     // Раскладка игрока поверх раскладки проекта (M16d, экран «Управление»): только изменённые действия.
     std::vector<ActionBinding> controls;
+    // Подсказки кнопок и вибрация (M16e): вибрация — геймпада или телефона (команда «Вибрация», удар в бою, плагины).
+    ButtonHints buttonHints = ButtonHints::Auto;
+    bool vibration = true;
 
     friend bool operator==(const Settings&, const Settings&) = default;
 };
@@ -164,7 +175,10 @@ RCCFRG_REFLECT(
     RCCFRG_FIELD(effectsQuality, core::hint("качество эффектов: auto, high, medium, low"), core::omitDefault()),
     RCCFRG_FIELD(virtualGamepad, core::hint("экранный геймпад: размер, прозрачность, места кнопок")),
     RCCFRG_FIELD(controls, core::omitDefault(),
-                 core::hint("раскладка игрока: действие, клавиши, кнопка геймпада (изменённые)")))
+                 core::hint("раскладка игрока: действие, клавиши, кнопка геймпада (изменённые)")),
+    RCCFRG_FIELD(buttonHints, core::omitDefault(),
+                 core::hint("подсказки кнопок: auto, keyboard, xbox, playstation, nintendo, hidden")),
+    RCCFRG_FIELD(vibration, core::omitDefault(), core::hint("вибрация геймпада и телефона")))
 
 [[nodiscard]] LoadResult<Settings> parseSettings(std::span<const std::uint8_t> bytes, std::string_view sourceName);
 [[nodiscard]] std::string serializeSettings(const Settings& settings);

@@ -544,6 +544,8 @@ struct FormulaParam {
 // M15a джингл "audio.jingles.victory"; прежнее "victoryMusic" читается как он):
 //   "sounds": { "start": "…", "enemyDamage": "…", "enemyCollapse": "…", "actorDamage": "…",
 //               "actorCollapse": "…", "recovery": "…", "miss": "…", "evade": "…", "escape": "…" }
+// Вибрация (M16e): "rumbleOnHit" (по умолчанию true) — удар по бойцу партии трясёт геймпад или телефон (если вибрация
+// не выключена в настройках игрока).
 struct BattleSounds {
     std::string start; // встреча с врагом (начало перехода)
     std::string enemyDamage; // враг получил урон
@@ -567,6 +569,8 @@ struct BattleSystemDef {
     int knockoutState = 0;
     // Яд на карте может довести до «Без сил» (решение 2 M4b); по умолчанию — не ниже 1 HP.
     bool slipDeathOnMap = false;
+    // Удар по бойцу партии — вибрация (M16e).
+    bool rumbleOnHit = true;
     int attackAnimation = 0;
     std::string music;
     std::string defeatMusic;

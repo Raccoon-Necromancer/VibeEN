@@ -1,6 +1,7 @@
 #include <rccfrg/gameplay/event_interpreter.hpp>
 
 #include <rccfrg/gameplay/day_time.hpp>
+#include <rccfrg/gameplay/events.hpp>
 
 #include <array>
 #include <atomic>
@@ -410,6 +411,10 @@ bool EventInterpreter::execute(const data::EventCommand& command) {
                     m_waitScreen = true;
                     return false;
                 }
+                return true;
+            } else if constexpr (std::is_same_v<T, data::RumbleCommand>) {
+                // Вибрация (M16e): трясёт плеер (геймпад или телефон), событие не ждёт.
+                core::events().publish(RumbleRequested{cmd.power, cmd.frames});
                 return true;
             } else if constexpr (std::is_same_v<T, data::SaveAccessCommand>) {
                 m_state.setSaveEnabled(cmd.enabled);

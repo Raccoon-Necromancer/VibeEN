@@ -160,6 +160,29 @@ TEST_CASE("Файл проекта: значок и настройки сбор�
     CHECK_FALSE(validAppId("com._game"));
 }
 
+TEST_CASE("Файл проекта: свой лист значков подсказок кнопок (M16e)") {
+    const auto withPrompts = [](std::string_view prompts) {
+        std::string text(kProject);
+        text.insert(text.rfind('}'), std::string(",\n  \"buttonPrompts\": ") + std::string(prompts));
+        return parseProject(bytes(text), "game.rccfrg");
+    };
+    {
+        const auto plain = parseProject(bytes(kProject), "game.rccfrg");
+        REQUIRE(plain.ok());
+        CHECK(plain.value->buttonPrompts.image.empty());
+        CHECK(plain.value->buttonPrompts.cell == kDefaultPromptCell);
+    }
+    const auto full = withPrompts(R"({ "image": "assets/system/prompts.png", "cell": 48 })");
+    REQUIRE_MESSAGE(full.ok(), full.error);
+    CHECK(full.value->buttonPrompts.image == "assets/system/prompts.png");
+    CHECK(full.value->buttonPrompts.cell == 48);
+    const auto noCell = withPrompts(R"({ "image": "assets/system/prompts.png" })");
+    REQUIRE_MESSAGE(noCell.ok(), noCell.error);
+    CHECK(noCell.value->buttonPrompts.cell == kDefaultPromptCell);
+    CHECK(contains(withPrompts(R"({ "cell": 48 })").error, "«buttonPrompts.image»"));
+    CHECK(contains(withPrompts(R"({ "image": "a.png", "cell": 8 })").error, "«buttonPrompts.cell»"));
+}
+
 TEST_CASE("Ошибки в файле проекта: имя файла и поле в сообщении") {
     SUBCASE("не JSON") {
         const auto result = parseProject(bytes("{ нет"), "game.rccfrg");

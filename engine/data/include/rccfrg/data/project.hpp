@@ -26,6 +26,7 @@ enum class FilterMode { PixelArt, Smooth };
 //     "windowSkin": "assets/system/window.meta.json",
 //     "sounds": { "cursor": "assets/audio/sounds/cursor.ogg", "ok": "…", "cancel": "…" },
 //     "plugins": ["chatter", { "id": "battle-reward", "enabled": true, "params": { "bonus": 20 } }],
+//     "buttonPrompts": { "image": "assets/system/prompts.png", "cell": 64 },
 //     "features": { "weather": false },
 //     "controls": { "letterPages": ["cyrillic", "latin", "symbols"] },
 //     "icon": "assets/system/icon.png",
@@ -41,6 +42,8 @@ enum class FilterMode { PixelArt, Smooth };
 // "features" необязателен: выключенные возможности движка (features.hpp, шаг M14b); незнакомые ключи не мешают —
 // о них предупреждает «Проверка».
 // "controls" необязателен: управление (controls.hpp) — страницы сетки букв (M16b).
+// "buttonPrompts" необязателен: свой лист значков подсказок кнопок (M16e) — PNG и размер клетки в пикселях (16–256, по
+// умолчанию 64); раскладка клеток — ui/button_prompts.hpp, пустая клетка — значок движка.
 // "icon" необязателен: значок игры (PNG, квадратный, лучше 512×512) — у окна, у .exe и APK собранной
 // игры; без него — значок плеера. "build" необязателен: настройки сборки игры (план M6d, BuildSettings).
 
@@ -78,6 +81,11 @@ inline constexpr int kMaxGameVersionPart = 65535;
 // цифры и «_» (так требует Android).
 [[nodiscard]] bool validAppId(std::string_view appId) noexcept;
 
+// Клетка листа значков подсказок кнопок (M16e), пикселей.
+inline constexpr int kMinPromptCell = 16;
+inline constexpr int kMaxPromptCell = 256;
+inline constexpr int kDefaultPromptCell = 64;
+
 struct ProjectDef {
     // Стабильный ID проекта: латинские буквы, цифры, «-» и «_». По нему — папка сохранений и
     // настроек (SDL_GetPrefPath("RaccoonRPGForge", id)). Пусто — "game".
@@ -113,6 +121,13 @@ struct ProjectDef {
         std::string image;
         std::string music;
     } titleScreen;
+
+    // Свой лист значков подсказок кнопок (M16e, «Графика → Подсказки кнопок»): PNG от корня проекта (пусто — только
+    // значки движка) и клетка в пикселях. Прозрачная клетка листа — значок движка.
+    struct ButtonPromptSheet {
+        std::string image;
+        int cell = kDefaultPromptCell;
+    } buttonPrompts;
 
     // Плагины JavaScript: папки plugins/<id>/ (plugin.json и main.js), в порядке загрузки.
     std::vector<ProjectPlugin> plugins;

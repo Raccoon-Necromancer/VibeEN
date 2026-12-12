@@ -457,6 +457,15 @@ struct NameInputCommand {
     int maxLength = kDefaultNameLength;
 };
 
+// { "cmd": "rumble", "power": 60, "frames": 20 } — вибрация (M16e, сверх MZ): сила в процентах (1–100) на "frames"
+// шагов (1–600). Трясётся геймпад, которым играют, а когда играют экранным геймпадом, — сам телефон; с клавиатуры и с
+// выключенной вибрацией в настройках игрока — ничего. Событие не ждёт.
+inline constexpr int kMaxRumbleFrames = 600;
+struct RumbleCommand {
+    int power = 60;
+    int frames = 20;
+};
+
 // { "cmd": "battle", "troop": 1, "canEscape": true, "canLose": false,
 //   "win": [ … ], "escape": [ … ], "lose": [ … ] }
 // Бой с группой врагов (troops.json); событие ждёт его конца и продолжает ветвью по исходу.
@@ -684,7 +693,7 @@ struct EventCommand {
                  ScreenEffectCommand, ParticlesCommand, WeatherCommand, ScrollMapCommand, CameraCommand,
                  CameraZoomCommand, ScreenShakeCommand, ParallaxCommand, TimeCommand, LightCommand, ScreenFilterCommand,
                  PlayAmbienceCommand, StopAmbienceCommand, PlayJingleCommand, FadeMusicCommand, SaveMusicCommand,
-                 RestoreMusicCommand, StopSoundsCommand, AudioEffectCommand, NameInputCommand>
+                 RestoreMusicCommand, StopSoundsCommand, AudioEffectCommand, NameInputCommand, RumbleCommand>
         body;
 };
 
