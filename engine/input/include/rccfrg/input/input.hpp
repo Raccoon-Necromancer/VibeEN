@@ -2,6 +2,7 @@
 
 #include <rccfrg/input/action.hpp>
 #include <rccfrg/input/bindings.hpp>
+#include <rccfrg/input/gamepad.hpp>
 #include <rccfrg/input/text_input.hpp>
 
 #include <array>
@@ -12,6 +13,7 @@
 #include <vector>
 
 #include <SDL3/SDL_events.h>
+#include <SDL3/SDL_haptic.h>
 #include <SDL3/SDL_scancode.h>
 #include <SDL3/SDL_video.h>
 
@@ -161,6 +163,22 @@ public:
     void setLastDevice(Device device) noexcept { m_lastDevice = device; }
     [[nodiscard]] int connectedGamepads() const noexcept { return static_cast<int>(m_gamepads.size()); }
 
+    // --- семейство геймпада и вибрация (M16e) ---
+    // Тип SDL геймпада, которым играли последним (кнопка, курок или стик дальше мёртвой зоны); до первого — тип
+    // последнего подключённого (SDL_GAMEPAD_TYPE_UNKNOWN — геймпадов не было). От него — значки кнопок (семейство).
+    // Только картинка: в ввод шага (StepInput) и запись он не входит.
+    [[nodiscard]] SDL_GamepadType lastGamepadType() const noexcept { return m_lastGamepadType; }
+    [[nodiscard]] GamepadFamily lastGamepadFamily() const noexcept { return gamepadFamily(m_lastGamepadType); }
+    // Тип задан извне: флаг плеера --device gamepad:ps и тесты.
+    void setLastGamepadType(SDL_GamepadType type) noexcept { m_lastGamepadType = type; }
+    // Вибромотор телефона (решение 17 плана M16): на Android — устройство вибрации SDL «VIBRATOR_SERVICE» (подсистема
+    // SDL_INIT_HAPTIC). false — его нет (компьютер, телефон без вибромотора).
+    bool openPhoneVibrator();
+    [[nodiscard]] bool phoneVibrator() const noexcept { return m_phoneHaptic != nullptr; }
+    // Вибрация силой strength (0…1) на durationMs мс: геймпад, которым играли последним, или телефон, когда играют
+    // экранным геймпадом (rumbleTarget). Возвращает, что тряслось. Только отклик: на логику не влияет.
+    RumbleTarget rumble(float strength, int durationMs);
+
     // --- контексты ввода (M16a) ---
     // Положить контекст на стек; снять его — removeContext (откуда угодно в стеке: сцены снимают свои в любом
     // порядке). Смена верхнего контекста на «текст» и обратно включает и выключает ввод текста, а клавиши, которые
@@ -247,6 +265,7 @@ private:
     struct Gamepad {
         SDL_JoystickID id = 0;
         SDL_Gamepad* handle = nullptr;
+        SDL_GamepadType type = SDL_GAMEPAD_TYPE_UNKNOWN;
         std::array<bool, kPadButtonCount> buttons{}; // кнопки SDL и курки (kLeftTrigger, kRightTrigger)
         float leftX = 0.0f;
         float leftY = 0.0f;
@@ -297,6 +316,8 @@ private:
     void notePresses(std::uint64_t actions) noexcept;
     void noteCapture(bool button, int code, bool down);
     Gamepad& gamepad(SDL_JoystickID id);
+    // Играют этим геймпадом: он — последний (семейство значков, вибрация).
+    void noteGamepad(const Gamepad& pad) noexcept;
 
     // Действия, которые сейчас держат клавиатура, кнопки геймпада и экранный геймпад (без стика), — по биту.
     [[nodiscard]] std::uint64_t keyboardHeld() const noexcept;
@@ -335,6 +356,9 @@ private:
     int m_pixelHeight = 1;
     float m_pixelDensity = 1.0f;
     Device m_lastDevice = Device::Keyboard;
+    SDL_GamepadType m_lastGamepadType = SDL_GAMEPAD_TYPE_UNKNOWN;
+    SDL_JoystickID m_lastGamepad = 0; // 0 — ещё не играли
+    SDL_Haptic* m_phoneHaptic = nullptr;
 };
 
 // Контекст ввода на время жизни: кладёт его на стек в конструкторе (или enter) и снимает в деструкторе (или leave).

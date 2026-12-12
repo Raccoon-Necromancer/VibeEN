@@ -37,4 +37,7 @@ inline constexpr std::size_t kMaxPluginActions = kMaxActions - kActionCount;
 // Устройство, которым игрок пользовался последним (для подсказок на экране). Touch — экранный геймпад.
 enum class Device : std::uint8_t { Keyboard, Gamepad, Touch };
 
+// Семейство геймпада (M16e): от него — значки кнопок на экране (gamepad.hpp: по типу SDL).
+enum class GamepadFamily : std::uint8_t { Generic, Xbox, PlayStation, Nintendo };
+
 } // namespace rccfrg::input

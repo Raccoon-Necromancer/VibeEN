@@ -3,6 +3,7 @@ rccfrg_add_module(input
     DEPENDS core
     SOURCES
         src/bindings.cpp
+        src/gamepad.cpp
         src/input.cpp
         src/text_input.cpp
         src/virtual_pad.cpp

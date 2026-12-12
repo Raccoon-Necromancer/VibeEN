@@ -1060,3 +1060,84 @@ TEST_CASE("захват клавиши (M16d): сырые нажатия по п
     input.beginStep();
     CHECK(input.captured().empty());
 }
+
+TEST_CASE("семейство геймпада (M16e): по типу SDL, в том числе Joy-Con и Switch 2") {
+    using rccfrg::input::GamepadFamily;
+    using rccfrg::input::gamepadFamily;
+    CHECK(gamepadFamily(SDL_GAMEPAD_TYPE_XBOX360) == GamepadFamily::Xbox);
+    CHECK(gamepadFamily(SDL_GAMEPAD_TYPE_XBOXONE) == GamepadFamily::Xbox);
+    CHECK(gamepadFamily(SDL_GAMEPAD_TYPE_STEAM) == GamepadFamily::Xbox);
+    CHECK(gamepadFamily(SDL_GAMEPAD_TYPE_PS3) == GamepadFamily::PlayStation);
+    CHECK(gamepadFamily(SDL_GAMEPAD_TYPE_PS4) == GamepadFamily::PlayStation);
+    CHECK(gamepadFamily(SDL_GAMEPAD_TYPE_PS5) == GamepadFamily::PlayStation);
+    // Switch Pro и Switch 2 Pro SDL отдаёт одним типом, Joy-Con и Joy-Con 2 парой — тоже.
+    CHECK(gamepadFamily(SDL_GAMEPAD_TYPE_NINTENDO_SWITCH_PRO) == GamepadFamily::Nintendo);
+    CHECK(gamepadFamily(SDL_GAMEPAD_TYPE_NINTENDO_SWITCH_JOYCON_PAIR) == GamepadFamily::Nintendo);
+    // Одиночный Joy-Con боком: буквы повёрнуты, у левого — стрелки; значки — по положению.
+    CHECK(gamepadFamily(SDL_GAMEPAD_TYPE_NINTENDO_SWITCH_JOYCON_LEFT) == GamepadFamily::Generic);
+    CHECK(gamepadFamily(SDL_GAMEPAD_TYPE_NINTENDO_SWITCH_JOYCON_RIGHT) == GamepadFamily::Generic);
+    CHECK(gamepadFamily(SDL_GAMEPAD_TYPE_GAMECUBE) == GamepadFamily::Generic);
+    CHECK(gamepadFamily(SDL_GAMEPAD_TYPE_STANDARD) == GamepadFamily::Generic);
+    CHECK(gamepadFamily(SDL_GAMEPAD_TYPE_UNKNOWN) == GamepadFamily::Generic);
+
+    // Имена (флаг --device gamepad:ps) и представитель семейства.
+    for (const GamepadFamily family :
+         {GamepadFamily::Generic, GamepadFamily::Xbox, GamepadFamily::PlayStation, GamepadFamily::Nintendo}) {
+        CHECK(rccfrg::input::gamepadFamilyFromName(rccfrg::input::gamepadFamilyName(family)) == family);
+        CHECK(gamepadFamily(rccfrg::input::gamepadTypeFor(family)) == family);
+    }
+    CHECK(rccfrg::input::gamepadFamilyFromName("PS") == GamepadFamily::PlayStation);
+    CHECK(rccfrg::input::gamepadFamilyFromName("Xbox") == GamepadFamily::Xbox);
+    CHECK_FALSE(rccfrg::input::gamepadFamilyFromName("sega").has_value());
+}
+
+TEST_CASE("последний геймпад (M16e): тип — от геймпада, которым играли; автоматический ввод его не меняет") {
+    Input input;
+    CHECK(input.lastGamepadType() == SDL_GAMEPAD_TYPE_UNKNOWN);
+    input.setLastGamepadType(SDL_GAMEPAD_TYPE_PS5);
+    CHECK(input.lastGamepadFamily() == rccfrg::input::GamepadFamily::PlayStation);
+
+    // Кнопка автоматического ввода (--press button:…) — устройство «геймпад», а семейство то же (--device gamepad:ps).
+    input.injectButton(SDL_GAMEPAD_BUTTON_SOUTH, true);
+    input.beginStep();
+    CHECK(input.lastDevice() == Device::Gamepad);
+    CHECK(input.lastGamepadFamily() == rccfrg::input::GamepadFamily::PlayStation);
+    input.injectButton(SDL_GAMEPAD_BUTTON_SOUTH, false);
+
+    // Кнопка геймпада, тип которого SDL не сообщил (синтетическое событие), — общий геймпад.
+    input.handleEvent(padButton(7, SDL_GAMEPAD_BUTTON_EAST, true));
+    input.beginStep();
+    CHECK(input.lastGamepadType() == SDL_GAMEPAD_TYPE_UNKNOWN);
+    CHECK(input.lastGamepadFamily() == rccfrg::input::GamepadFamily::Generic);
+
+    // Клавиатура меняет устройство, но не тип геймпада: значки геймпада вернутся те же.
+    input.setLastGamepadType(SDL_GAMEPAD_TYPE_XBOXONE);
+    input.handleEvent(key(SDL_SCANCODE_SPACE, true));
+    input.beginStep();
+    CHECK(input.lastDevice() == Device::Keyboard);
+    CHECK(input.lastGamepadFamily() == rccfrg::input::GamepadFamily::Xbox);
+}
+
+TEST_CASE("вибрация (M16e): геймпад, телефон или ничего — по последнему устройству") {
+    using rccfrg::input::RumbleTarget;
+    using rccfrg::input::rumbleTarget;
+    CHECK(rumbleTarget(Device::Gamepad, true, true) == RumbleTarget::Gamepad);
+    CHECK(rumbleTarget(Device::Gamepad, false, true) == RumbleTarget::None); // геймпад отключили
+    CHECK(rumbleTarget(Device::Touch, true, true) == RumbleTarget::Phone); // экранным геймпадом — телефон
+    CHECK(rumbleTarget(Device::Touch, false, true) == RumbleTarget::Phone);
+    CHECK(rumbleTarget(Device::Touch, true, false) == RumbleTarget::None); // без вибромотора
+    CHECK(rumbleTarget(Device::Keyboard, true, true) == RumbleTarget::None);
+
+    CHECK(rccfrg::input::rumbleMotor(0.0f) == 0);
+    CHECK(rccfrg::input::rumbleMotor(-1.0f) == 0);
+    CHECK(rccfrg::input::rumbleMotor(1.0f) == 65535);
+    CHECK(rccfrg::input::rumbleMotor(2.0f) == 65535);
+    CHECK(rccfrg::input::rumbleMotor(0.5f) == 32768);
+
+    // Без настоящего геймпада и вибромотора ничего не трясётся (и не падает).
+    Input input;
+    input.injectPress(Action::Ok, Device::Gamepad);
+    input.beginStep();
+    CHECK(input.rumble(0.8f, 200) == RumbleTarget::None);
+    CHECK_FALSE(input.phoneVibrator());
+}

@@ -4,11 +4,14 @@
 #include <rccfrg/input/input.hpp>
 
 #include <SDL3/SDL_gamepad.h>
+#include <SDL3/SDL_init.h>
 #include <SDL3/SDL_mouse.h>
 #include <SDL3/SDL_touch.h>
 
 #include <algorithm>
 #include <cmath>
+#include <string>
+#include <string_view>
 #include <utility>
 
 namespace rccfrg::input {
@@ -49,6 +52,73 @@ Input::~Input() {
             SDL_CloseGamepad(pad.handle);
         }
     }
+    if (m_phoneHaptic != nullptr) {
+        SDL_CloseHaptic(m_phoneHaptic);
+    }
+}
+
+bool Input::openPhoneVibrator() {
+    if (m_phoneHaptic != nullptr) {
+        return true;
+    }
+#if defined(SDL_PLATFORM_ANDROID)
+    if (!SDL_InitSubSystem(SDL_INIT_HAPTIC)) {
+        RCCFRG_LOG_WARN("input", "Вибрация телефона: подсистема SDL не запустилась: %s", SDL_GetError());
+        return false;
+    }
+    int count = 0;
+    SDL_HapticID* ids = SDL_GetHaptics(&count);
+    for (int i = 0; ids != nullptr && i < count && m_phoneHaptic == nullptr; ++i) {
+        // Обвязка SDL для Android (SDLHapticHandler) называет вибромотор самого телефона так.
+        const char* name = SDL_GetHapticNameForID(ids[i]);
+        if (name == nullptr || std::string_view(name) != "VIBRATOR_SERVICE") {
+            continue;
+        }
+        m_phoneHaptic = SDL_OpenHaptic(ids[i]);
+        if (m_phoneHaptic != nullptr && !SDL_InitHapticRumble(m_phoneHaptic)) {
+            RCCFRG_LOG_WARN("input", "Вибрация телефона недоступна: %s", SDL_GetError());
+            SDL_CloseHaptic(m_phoneHaptic);
+            m_phoneHaptic = nullptr;
+        }
+    }
+    SDL_free(ids);
+    RCCFRG_LOG_INFO("input", "Вибромотор телефона: %s", m_phoneHaptic != nullptr ? "есть" : "нет");
+#endif
+    return m_phoneHaptic != nullptr;
+}
+
+RumbleTarget Input::rumble(float strength, int durationMs) {
+    const auto padIt = std::find_if(m_gamepads.begin(), m_gamepads.end(), [this](const Gamepad& pad) {
+        return pad.id == m_lastGamepad && pad.handle != nullptr;
+    });
+    const RumbleTarget target = rumbleTarget(m_lastDevice, padIt != m_gamepads.end(), m_phoneHaptic != nullptr);
+    const int duration = std::max(0, durationMs);
+    switch (target) {
+    case RumbleTarget::Gamepad: {
+        const std::uint16_t motor = rumbleMotor(strength);
+        if (!SDL_RumbleGamepad(padIt->handle, motor, motor, static_cast<Uint32>(duration))) {
+            RCCFRG_LOG_DEBUG("input", "Геймпад не вибрирует: %s", SDL_GetError());
+        }
+        break;
+    }
+    case RumbleTarget::Phone:
+        if (!SDL_PlayHapticRumble(m_phoneHaptic, std::clamp(strength, 0.0f, 1.0f), static_cast<Uint32>(duration))) {
+            RCCFRG_LOG_DEBUG("input", "Телефон не вибрирует: %s", SDL_GetError());
+        }
+        break;
+    case RumbleTarget::None:
+        break;
+    }
+    return target;
+}
+
+void Input::noteGamepad(const Gamepad& pad) noexcept {
+    m_lastDevice = Device::Gamepad;
+    if (pad.id == kInjectedPad) {
+        return; // геймпад автоматического ввода — без типа: семейство остаётся заданным (--device gamepad:ps)
+    }
+    m_lastGamepad = pad.id;
+    m_lastGamepadType = pad.type;
 }
 
 void Input::setWindowMetrics(int pixelWidth, int pixelHeight, float pixelDensity) noexcept {
@@ -312,8 +382,16 @@ void Input::onGamepadAdded(SDL_JoystickID id) {
     if (pad.handle == nullptr) {
         pad.handle = SDL_OpenGamepad(id);
         if (pad.handle != nullptr) {
+            pad.type = SDL_GetGamepadType(pad.handle);
             const char* name = SDL_GetGamepadName(pad.handle);
-            RCCFRG_LOG_INFO("input", "Подключён геймпад: %s", name != nullptr ? name : "без названия");
+            const char* type = SDL_GetGamepadStringForType(pad.type);
+            RCCFRG_LOG_INFO("input", "Подключён геймпад: %s (тип %s, значки — %s)",
+                            name != nullptr ? name : "без названия", type != nullptr ? type : "unknown",
+                            std::string(gamepadFamilyName(gamepadFamily(pad.type))).c_str());
+            if (m_lastGamepad == 0) {
+                // Значки — по нему, пока не нажали кнопку другого.
+                m_lastGamepadType = pad.type;
+            }
         }
     }
     hideVirtualPad(); // и при запуске игры с подключённым геймпадом: SDL сообщает о нём событием
@@ -338,7 +416,7 @@ void Input::onGamepadButton(SDL_JoystickID id, PadButton button, bool down) {
     }
     Gamepad& pad = gamepad(id);
     pad.buttons[static_cast<std::size_t>(button)] = down;
-    m_lastDevice = Device::Gamepad;
+    noteGamepad(pad);
     noteCapture(true, button, down);
     if (!down) {
         return;
@@ -367,7 +445,7 @@ void Input::onGamepadAxis(SDL_JoystickID id, int axis, std::int16_t value) {
         return;
     }
     if (std::abs(normalized) > kStickDeadZone) {
-        m_lastDevice = Device::Gamepad;
+        noteGamepad(pad);
     }
     if (std::abs(normalized) > kStickDigitalLimit) {
         hideVirtualPad();
