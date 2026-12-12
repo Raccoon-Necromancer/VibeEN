@@ -1,0 +1,12 @@
+{
+  "format": "rccfrg.system",
+  "version": 1,
+  "party": [
+    1
+  ],
+  "gold": 0,
+  "currency": "coins",
+  "audio": {
+    "soundFont": "assets/audio/soundfonts/default.sf2"
+  }
+}

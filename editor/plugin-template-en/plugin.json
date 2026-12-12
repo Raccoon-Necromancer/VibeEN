@@ -1,0 +1,47 @@
+{
+  "format": "rccfrg.plugin",
+  "version": 3,
+  "id": "{{id}}",
+  "name": "{{name}}",
+  "description": "A new plugin: a sample parameter, event command and shader.",
+  "pluginVersion": "0.1.0",
+  "author": "{{author}}",
+  "api": 7,
+  "engine": ">=0.1",
+  "main": "main.js",
+  "permissions": ["state", "shaders"],
+  "params": [
+    {
+      "id": "greeting",
+      "type": "text",
+      "default": "Hello",
+      "label": "Greeting",
+      "description": "What the message of the “Hello” command starts with."
+    }
+  ],
+  "commands": [
+    {
+      "id": "{{id}}.hello",
+      "label": "Hello",
+      "description": "A greeting message; how many times the command ran is kept in a variable.",
+      "args": [
+        { "id": "who", "type": "text", "default": "world", "label": "Whom" },
+        { "id": "counter", "type": "variable", "default": 1, "label": "Counter" }
+      ]
+    }
+  ],
+  "shaders": [
+    {
+      "id": "{{id}}.tint",
+      "label": "Tone and vignette",
+      "description": "A sample shader: the frame is tinted, the edges are darker.",
+      "file": "shaders/example.frag",
+      "kind": "filter",
+      "target": "screen",
+      "params": [
+        { "id": "strength", "type": "number", "default": 0.5, "min": 0, "max": 1, "label": "Strength" },
+        { "id": "tone", "type": "color", "default": "#ffc890", "label": "Tone" }
+      ]
+    }
+  ]
+}

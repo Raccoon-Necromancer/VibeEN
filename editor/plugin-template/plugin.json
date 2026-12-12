@@ -1,0 +1,47 @@
+{
+  "format": "rccfrg.plugin",
+  "version": 3,
+  "id": "{{id}}",
+  "name": "{{name}}",
+  "description": "Новый плагин: пример параметра, команды события и шейдера.",
+  "pluginVersion": "0.1.0",
+  "author": "{{author}}",
+  "api": 7,
+  "engine": ">=0.1",
+  "main": "main.js",
+  "permissions": ["state", "shaders"],
+  "params": [
+    {
+      "id": "greeting",
+      "type": "text",
+      "default": "Привет",
+      "label": "Приветствие",
+      "description": "С чего начинается сообщение команды «Привет»."
+    }
+  ],
+  "commands": [
+    {
+      "id": "{{id}}.hello",
+      "label": "Привет",
+      "description": "Сообщение с приветствием; сколько раз команда выполнялась — в переменной.",
+      "args": [
+        { "id": "who", "type": "text", "default": "мир", "label": "Кому" },
+        { "id": "counter", "type": "variable", "default": 1, "label": "Счётчик" }
+      ]
+    }
+  ],
+  "shaders": [
+    {
+      "id": "{{id}}.tint",
+      "label": "Тон и виньетка",
+      "description": "Пример шейдера: кадр окрашивается тоном, края темнее.",
+      "file": "shaders/example.frag",
+      "kind": "filter",
+      "target": "screen",
+      "params": [
+        { "id": "strength", "type": "number", "default": 0.5, "min": 0, "max": 1, "label": "Сила" },
+        { "id": "tone", "type": "color", "default": "#ffc890", "label": "Тон" }
+      ]
+    }
+  ]
+}

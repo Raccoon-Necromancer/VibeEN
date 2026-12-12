@@ -1,0 +1,25 @@
+BasedOnStyle: LLVM
+Language: Cpp
+Standard: c++20
+IndentWidth: 4
+ColumnLimit: 120
+PointerAlignment: Left
+AccessModifierOffset: -4
+AllowShortFunctionsOnASingleLine: Inline
+AllowShortIfStatementsOnASingleLine: Never
+AllowShortLoopsOnASingleLine: false
+BreakBeforeBraces: Attach
+NamespaceIndentation: None
+FixNamespaceComments: true
+# Комментарии в конце строк не выравниваются в колонку: clang-format 18 считает длину русского
+# комментария в байтах, и выравнивание рвётся на куски; один пробел перед «//» — везде одинаково.
+AlignTrailingComments:
+  Kind: Never
+IncludeBlocks: Preserve
+IncludeCategories:
+  - Regex: '^<rccfrg/'
+    Priority: 1
+  - Regex: '^<doctest/'
+    Priority: 2
+  - Regex: '^<.*>'
+    Priority: 3

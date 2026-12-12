@@ -1,0 +1,123 @@
+{
+  "format": "rccfrg.troops",
+  "version": 1,
+  "troops": [
+    {
+      "id": 1,
+      "name": "str:troop.slimes",
+      "members": [
+        {
+          "enemy": 1,
+          "x": 0.36
+        },
+        {
+          "enemy": 1,
+          "x": 0.64
+        }
+      ]
+    },
+    {
+      "id": 2,
+      "name": "str:troop.crow",
+      "music": "assets/audio/music/boss.ogg",
+      "members": [
+        {
+          "enemy": 2,
+          "x": 0.5
+        }
+      ],
+      "pages": [
+        {
+          "conditions": {
+            "turn": {
+              "a": 0
+            }
+          },
+          "commands": [
+            {
+              "cmd": "text",
+              "speaker": "str:npc.crow",
+              "text": "str:crow.battle_start"
+            }
+          ]
+        },
+        {
+          "conditions": {
+            "enemyHp": {
+              "enemy": 0,
+              "max": 50
+            }
+          },
+          "commands": [
+            {
+              "cmd": "text",
+              "speaker": "str:npc.crow",
+              "text": "str:crow.battle_hurt"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": 3,
+      "name": "str:troop.beetle",
+      "members": [
+        {
+          "enemy": 3,
+          "x": 0.5
+        }
+      ]
+    },
+    {
+      "id": 4,
+      "name": "str:troop.beetleSlime",
+      "members": [
+        {
+          "enemy": 3,
+          "x": 0.36
+        },
+        {
+          "enemy": 1,
+          "x": 0.64
+        }
+      ]
+    },
+    {
+      "id": 5,
+      "name": "Жук и два слайма",
+      "members": [
+        {
+          "enemy": 1,
+          "x": 0.24,
+          "y": 0.9
+        },
+        {
+          "enemy": 3,
+          "x": 0.5,
+          "y": 0.8
+        },
+        {
+          "enemy": 1,
+          "x": 0.76,
+          "y": 0.9
+        }
+      ],
+      "pages": [
+        {
+          "conditions": {
+            "turn": {
+              "a": 1
+            }
+          },
+          "commands": [
+            {
+              "cmd": "text",
+              "speaker": "Жук-вонючка",
+              "text": "Бз-з-з! Слаймы, ко мне — вместе мы сила!"
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

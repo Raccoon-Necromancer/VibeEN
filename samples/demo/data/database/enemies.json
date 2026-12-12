@@ -1,0 +1,140 @@
+{
+  "format": "rccfrg.enemies",
+  "version": 1,
+  "enemies": [
+    {
+      "id": 1,
+      "name": "str:enemy.slime",
+      "image": "assets/enemies/slime.png",
+      "params": {
+        "maxHp": 36,
+        "maxMp": 0,
+        "attack": 10,
+        "defense": 6,
+        "magicAttack": 4,
+        "magicDefense": 4,
+        "agility": 6,
+        "luck": 4
+      },
+      "exp": 15,
+      "gold": 6,
+      "drops": [
+        {
+          "item": 1,
+          "chance": 50
+        }
+      ],
+      "actions": [
+        {
+          "skill": 1,
+          "weight": 4
+        },
+        {
+          "skill": 4,
+          "weight": 1
+        }
+      ],
+      "attackAnimation": 6
+    },
+    {
+      "id": 2,
+      "name": "str:enemy.crow",
+      "image": "assets/enemies/crow.png",
+      "level": 5,
+      "params": {
+        "maxHp": 260,
+        "maxMp": 30,
+        "attack": 24,
+        "defense": 14,
+        "magicAttack": 20,
+        "magicDefense": 10,
+        "agility": 20,
+        "luck": 10
+      },
+      "exp": 120,
+      "gold": 50,
+      "drops": [
+        {
+          "item": 2,
+          "chance": 100
+        }
+      ],
+      "actions": [
+        {
+          "skill": 5,
+          "weight": 5
+        },
+        {
+          "skill": 6,
+          "weight": 4,
+          "condition": {
+            "hp": {
+              "max": 60
+            }
+          }
+        },
+        {
+          "skill": 11,
+          "weight": 6,
+          "condition": {
+            "turn": {
+              "a": 2,
+              "b": 3
+            }
+          },
+          "target": "weakest"
+        }
+      ],
+      "traits": [
+        {
+          "type": "element-rate",
+          "element": "physical",
+          "percent": 80
+        }
+      ],
+      "attackAnimation": 7
+    },
+    {
+      "id": 3,
+      "name": "str:enemy.beetle",
+      "image": "assets/enemies/beetle.png",
+      "level": 2,
+      "params": {
+        "maxHp": 50,
+        "maxMp": 0,
+        "attack": 12,
+        "defense": 8,
+        "magicAttack": 6,
+        "magicDefense": 4,
+        "agility": 9,
+        "luck": 5
+      },
+      "exp": 14,
+      "gold": 7,
+      "drops": [
+        {
+          "item": 4,
+          "chance": 40
+        }
+      ],
+      "actions": [
+        {
+          "skill": 1,
+          "weight": 3
+        },
+        {
+          "skill": 10,
+          "weight": 2
+        }
+      ],
+      "traits": [
+        {
+          "type": "element-rate",
+          "element": "nature",
+          "percent": 200
+        }
+      ],
+      "attackAnimation": 7
+    }
+  ]
+}

@@ -1,0 +1,83 @@
+{
+  "format": "rccfrg.plugin",
+  "version": 3,
+  "id": "daynight-grade",
+  "name": "Краски суток",
+  "description": "Цветокоррекция мира по часам игры сверх кривой окружения: рассвет теплее, полдень нейтральный, закат розовый, ночь синяя (фильтр мира grade.frag по таблице цветов grade_lut.png). Второй шейдер — материал shimmer.frag: блик бежит по персонажу (сундук в доме мерцает, пока закрыт). Пример шейдеров плагина, API shaders и манифеста версии 3.",
+  "pluginVersion": "1.0.0",
+  "author": "Raccoon RPG Forge",
+  "api": 7,
+  "engine": ">=0.1",
+  "main": "main.js",
+  "features": [
+    "pluginShaders",
+    "dayTime"
+  ],
+  "permissions": [
+    "shaders"
+  ],
+  "params": [
+    {
+      "id": "strength",
+      "type": "number",
+      "default": 0.8,
+      "min": 0,
+      "max": 1,
+      "label": "Сила",
+      "description": "Насколько заметны краски суток: 0 — нет, 1 — полностью."
+    },
+    {
+      "id": "maps",
+      "type": "text",
+      "default": "meadow",
+      "label": "Карты",
+      "description": "ID карт под открытым небом через запятую: на них фильтр включён, на остальных — выключен."
+    }
+  ],
+  "shaders": [
+    {
+      "id": "daynight-grade.grade",
+      "label": "Краски суток",
+      "description": "Фильтр мира: цвет по часу из таблицы цветов (по горизонтали — яркость, по вертикали — 16 часов суток по 1,5 часа).",
+      "file": "shaders/grade.frag",
+      "kind": "filter",
+      "target": "world",
+      "params": [
+        {
+          "id": "strength",
+          "type": "number",
+          "default": 1,
+          "min": 0,
+          "max": 1,
+          "label": "Сила"
+        }
+      ],
+      "textures": [
+        "shaders/grade_lut.png"
+      ]
+    },
+    {
+      "id": "daynight-grade.shimmer",
+      "label": "Мерцание",
+      "description": "Материал: блик наискосок бежит по кадру персонажа, свет слегка пульсирует.",
+      "file": "shaders/shimmer.frag",
+      "kind": "material",
+      "params": [
+        {
+          "id": "speed",
+          "type": "number",
+          "default": 1,
+          "min": 0,
+          "max": 4,
+          "label": "Скорость"
+        },
+        {
+          "id": "color",
+          "type": "color",
+          "default": "#fff4b0",
+          "label": "Цвет блика"
+        }
+      ]
+    }
+  ]
+}

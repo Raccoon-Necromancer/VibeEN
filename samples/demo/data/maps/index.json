@@ -1,0 +1,10 @@
+{
+  "format": "rccfrg.map-index",
+  "version": 1,
+  "maps": [
+    { "id": "meadow", "file": "meadow.json" },
+    { "id": "house", "file": "house.json", "parent": "meadow" },
+    { "id": "endless", "file": "endless.json", "parent": "meadow" },
+    { "id": "cellar", "file": "cellar.json", "parent": "house" }
+  ]
+}

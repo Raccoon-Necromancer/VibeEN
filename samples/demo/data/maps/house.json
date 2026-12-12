@@ -1,0 +1,643 @@
+{
+  "format": "rccfrg.map",
+  "version": 5,
+  "id": "house",
+  "name": "str:map.house",
+  "width": 11,
+  "height": 9,
+  "tilemaps": ["field", "house"],
+  "music": "assets/audio/music/house.ogg",
+  "ambience": [
+    {
+      "file": "assets/audio/ambience/wind.ogg",
+      "volume": 25,
+      "pitch": 80
+    }
+  ],
+  "acoustics": {
+    "preset": "room",
+    "share": 25
+  },
+  "lighting": {
+    "mode": "indoor",
+    "ambient": "#8a786a",
+    "shadow": 0.55
+  },
+  "layers": [
+    { "name": "ground",
+      "tilesets": [{"tilemap": "field", "tileset": 1}], "tiles": [
+      135, 135, 135, 135, 135, 135, 135, 135, 135, 135, 135,
+      135, 135, 135, 135, 135, 135, 135, 135, 135, 135, 135,
+      135, 134, 134, 134, 134, 134, 134, 134, 134, 134, 135,
+      135, 134, 134, 134, 134, 134, 134, 134, 134, 134, 135,
+      135, 134, 134, 134, 134, 134, 134, 134, 134,  4, 135,
+      135, 134, 134, 134, 196, 196, 196, 134, 134, 134, 135,
+      135, 134, 134, 134, 196, 196, 196, 134, 134, 134, 135,
+      135, 134, 134, 134, 134, 134, 134, 134, 134, 134, 135,
+      135, 135, 135, 135, 135, 192, 135, 135, 135, 135, 135
+    ] },
+    { "name": "decor",
+      "tilesets": [{"tilemap": "field", "tileset": 1}, {"tilemap": "house", "tileset": 1}],
+      "anitiles": [{"tilemap": "house", "anitile": 1}],
+      "shadowtiles": [{"tilemap": "field", "shadowtile": 10}, {"tilemap": "field", "shadowtile": 11}, {"tilemap": "field", "shadowtile": 12}], "tiles": [
+      -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1,
+      -1, 4097, 65664, 65664, -1, 65600, -1, 4096, 4098, -1, -1,
+      -1, 65792, -1, -1, -1, -1, -1, -1, -1, 65728, -1,
+      -1, -1, -1, -1, -1, -1, -1, -1, -1, 65728, -1,
+      -1, -1, -1, -1, -1, 193, -1, -1, -1, -1, -1,
+      -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1,
+      -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1,
+      -1, -1, -1, -1, -1, -1, -1, -1, -1, 65792, -1,
+      -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1
+    ] },
+    { "name": "items",
+      "anitiles": [{"tilemap": "house", "anitile": 2}], "tiles": [
+      -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1,
+      -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1,
+      -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1,
+      -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1,
+      -1, -1, -1, -1, -1, 65600, -1, -1, -1, -1, -1,
+      -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1,
+      -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1,
+      -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1,
+      -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1
+    ] }
+  ],
+  "events": [
+    {
+      "id": 1,
+      "name": "Хозяйка",
+      "x": 3,
+      "y": 4,
+      "pages": [
+        {
+          "graphic": {
+            "sheet": "villager",
+            "direction": "down"
+          },
+          "movement": {
+            "type": "random",
+            "speed": 2,
+            "frequency": 2
+          },
+          "commands": [
+            {
+              "cmd": "text",
+              "speaker": "str:npc.hostess",
+              "text": "str:hostess.offer"
+            },
+            {
+              "cmd": "loop",
+              "commands": [
+                {
+                  "cmd": "set-var",
+                  "id": "next_story",
+                  "op": "+=",
+                  "value": 1
+                },
+                {
+                  "cmd": "if",
+                  "cond": {
+                    "variable": {
+                      "id": "next_story",
+                      "op": "==",
+                      "value": 4
+                    }
+                  },
+                  "then": [
+                    {
+                      "cmd": "set-var",
+                      "id": "next_story",
+                      "op": "=",
+                      "value": 1
+                    }
+                  ]
+                },
+                {
+                  "cmd": "if",
+                  "cond": {
+                    "variable": {
+                      "id": "next_story",
+                      "op": "==",
+                      "value": 1
+                    }
+                  },
+                  "then": [
+                    {
+                      "cmd": "text",
+                      "speaker": "str:npc.hostess",
+                      "text": "str:hostess.story1"
+                    }
+                  ]
+                },
+                {
+                  "cmd": "if",
+                  "cond": {
+                    "variable": {
+                      "id": "next_story",
+                      "op": "==",
+                      "value": 2
+                    }
+                  },
+                  "then": [
+                    {
+                      "cmd": "text",
+                      "speaker": "str:npc.hostess",
+                      "text": "str:hostess.story2"
+                    }
+                  ]
+                },
+                {
+                  "cmd": "if",
+                  "cond": {
+                    "variable": {
+                      "id": "next_story",
+                      "op": "==",
+                      "value": 3
+                    }
+                  },
+                  "then": [
+                    {
+                      "cmd": "text",
+                      "speaker": "str:npc.hostess",
+                      "text": "str:hostess.story3"
+                    }
+                  ]
+                },
+                {
+                  "cmd": "text",
+                  "speaker": "str:npc.hostess",
+                  "text": "str:hostess.more"
+                },
+                {
+                  "cmd": "choice",
+                  "options": [
+                    "str:choice.more",
+                    "str:choice.enough"
+                  ],
+                  "cancel": 1,
+                  "branches": [
+                    [],
+                    [
+                      {
+                        "cmd": "break"
+                      }
+                    ]
+                  ]
+                }
+              ]
+            },
+            {
+              "cmd": "text",
+              "speaker": "str:npc.hostess",
+              "text": "str:hostess.bye"
+            },
+            {
+              "cmd": "if",
+              "cond": {
+                "actor": {
+                  "id": 2,
+                  "inParty": false
+                }
+              },
+              "then": [
+                {
+                  "cmd": "text",
+                  "speaker": "str:npc.hostess",
+                  "text": "str:hostess.kit_ask"
+                },
+                {
+                  "cmd": "choice",
+                  "options": [
+                    "str:choice.take_kit",
+                    "str:choice.not_now"
+                  ],
+                  "cancel": 1,
+                  "branches": [
+                    [
+                      {
+                        "cmd": "change-party",
+                        "actor": 2
+                      },
+                      {
+                        "cmd": "play-sound",
+                        "file": "assets/audio/sounds/ok.ogg",
+                        "pitch": 130
+                      },
+                      {
+                        "cmd": "text",
+                        "speaker": "str:npc.hostess",
+                        "text": "str:hostess.kit_joined"
+                      }
+                    ],
+                    [
+                      {
+                        "cmd": "text",
+                        "speaker": "str:npc.hostess",
+                        "text": "str:hostess.kit_later"
+                      }
+                    ]
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": 2,
+      "name": "Енотёнок",
+      "x": 8,
+      "y": 6,
+      "pages": [
+        {
+          "graphic": {
+            "sheet": "kit",
+            "direction": "left"
+          },
+          "trigger": "event-touch",
+          "movement": {
+            "type": "toward-player",
+            "speed": 3,
+            "frequency": 3
+          },
+          "commands": [
+            {
+              "cmd": "text",
+              "speaker": "str:npc.kit",
+              "text": "str:kit.caught"
+            },
+            {
+              "cmd": "self-switch",
+              "id": "A"
+            }
+          ]
+        },
+        {
+          "conditions": {
+            "selfSwitch": "A"
+          },
+          "graphic": {
+            "sheet": "kit",
+            "direction": "left"
+          },
+          "movement": {
+            "type": "away-from-player",
+            "speed": 4,
+            "frequency": 4
+          },
+          "commands": [
+            {
+              "cmd": "text",
+              "speaker": "str:npc.kit",
+              "text": "str:kit.run"
+            },
+            {
+              "cmd": "self-switch",
+              "id": "A",
+              "value": false
+            }
+          ]
+        },
+        {
+          "conditions": {
+            "actor": 2
+          },
+          "priority": "below"
+        }
+      ]
+    },
+    {
+      "id": 6,
+      "name": "Дневник",
+      "x": 2,
+      "y": 1,
+      "pages": [
+        {
+          "commands": [
+            {
+              "cmd": "text",
+              "text": "str:diary.open"
+            },
+            {
+              "cmd": "save-menu"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": 5,
+      "name": "Сундук",
+      "x": 7,
+      "y": 2,
+      "pages": [
+        {
+          "graphic": {
+            "sheet": "chest",
+            "direction": "down"
+          },
+          "directionFix": true,
+          "material": {
+            "shader": "daynight-grade.shimmer"
+          },
+          "commands": [
+            {
+              "cmd": "play-jingle",
+              "file": "assets/audio/jingles/item.ogg",
+              "volume": 100,
+              "wait": false
+            },
+            {
+              "cmd": "self-switch",
+              "id": "A"
+            },
+            {
+              "cmd": "change-items",
+              "weapon": 1
+            },
+            {
+              "cmd": "text",
+              "text": "str:chest.sword"
+            }
+          ]
+        },
+        {
+          "conditions": {
+            "selfSwitch": "A"
+          },
+          "graphic": {
+            "sheet": "chest",
+            "direction": "up"
+          },
+          "directionFix": true,
+          "commands": [
+            {
+              "cmd": "text",
+              "text": "str:chest.empty"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": 3,
+      "name": "Приветствие",
+      "x": 1,
+      "y": 7,
+      "pages": [
+        {
+          "trigger": "autorun",
+          "priority": "below",
+          "commands": [
+            {
+              "cmd": "move-route",
+              "target": 1,
+              "route": [
+                {
+                  "move": "down"
+                },
+                {
+                  "move": "down"
+                },
+                {
+                  "move": "down"
+                },
+                {
+                  "move": "right"
+                },
+                {
+                  "turn": "toward-player"
+                }
+              ]
+            },
+            {
+              "cmd": "text",
+              "speaker": "str:npc.hostess",
+              "text": "str:hostess.welcome"
+            },
+            {
+              "cmd": "set-switch",
+              "id": "clock"
+            },
+            {
+              "cmd": "self-switch",
+              "id": "A"
+            }
+          ]
+        },
+        {
+          "conditions": {
+            "selfSwitch": "A"
+          },
+          "priority": "below"
+        }
+      ]
+    },
+    {
+      "id": 4,
+      "name": "Выход",
+      "x": 5,
+      "y": 8,
+      "pages": [
+        {
+          "trigger": "touch",
+          "priority": "below",
+          "commands": [
+            {
+              "cmd": "call-common",
+              "id": 2
+            },
+            {
+              "cmd": "transfer",
+              "map": "meadow",
+              "x": 31,
+              "y": 21,
+              "direction": "down",
+              "transition": "dissolve"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": 7,
+      "name": "Искры",
+      "x": 5,
+      "y": 1,
+      "pages": [
+        {
+          "priority": "below",
+          "particles": 1,
+          "sound": {
+            "file": "assets/audio/ambience/fire.ogg",
+            "radius": 7
+          }
+        }
+      ]
+    },
+    {
+      "id": 8,
+      "name": "Кровать",
+      "x": 9,
+      "y": 3,
+      "pages": [
+        {
+          "commands": [
+            {
+              "cmd": "text",
+              "text": "str:bed.ask"
+            },
+            {
+              "cmd": "choice",
+              "options": [
+                "str:bed.sleep",
+                "str:bed.not_now"
+              ],
+              "cancel": 1,
+              "branches": [
+                [
+                  {
+                    "cmd": "screen-tone",
+                    "red": -255,
+                    "green": -255,
+                    "blue": -255,
+                    "gray": 0,
+                    "frames": 40,
+                    "wait": true
+                  },
+                  {
+                    "cmd": "time",
+                    "mode": "set",
+                    "hour": 7,
+                    "minute": 0
+                  },
+                  {
+                    "cmd": "wait",
+                    "frames": 30
+                  },
+                  {
+                    "cmd": "screen-tone",
+                    "red": 0,
+                    "green": 0,
+                    "blue": 0,
+                    "gray": 0,
+                    "frames": 40,
+                    "wait": true
+                  },
+                  {
+                    "cmd": "text",
+                    "text": "str:bed.slept"
+                  }
+                ],
+                []
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": 9,
+      "name": "Люк",
+      "x": 9,
+      "y": 4,
+      "pages": [
+        {
+          "trigger": "touch",
+          "priority": "below",
+          "commands": [
+            {
+              "cmd": "text",
+              "text": "str:cellar.hatch"
+            },
+            {
+              "cmd": "choice",
+              "options": [
+                "str:cellar.down",
+                "str:bed.not_now"
+              ],
+              "cancel": 1,
+              "branches": [
+                [
+                  {
+                    "cmd": "call-common",
+                    "id": 2
+                  },
+                  {
+                    "cmd": "transfer",
+                    "map": "cellar",
+                    "x": 4,
+                    "y": 2,
+                    "direction": "down"
+                  }
+                ],
+                []
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": 10,
+      "name": "Шкатулка",
+      "x": 8,
+      "y": 1,
+      "pages": [
+        {
+          "graphic": {
+            "sheet": "musicbox",
+            "direction": "down"
+          },
+          "directionFix": true,
+          "commands": [
+            {
+              "cmd": "text",
+              "text": "str:musicbox.ask"
+            },
+            {
+              "cmd": "choice",
+              "options": [
+                "str:musicbox.wind",
+                "str:musicbox.leave"
+              ],
+              "cancel": 1,
+              "branches": [
+                [
+                  {
+                    "cmd": "self-switch",
+                    "id": "A"
+                  },
+                  {
+                    "cmd": "play-jingle",
+                    "file": "assets/audio/music/musicbox.mid",
+                    "volume": 100,
+                    "wait": true
+                  },
+                  {
+                    "cmd": "self-switch",
+                    "id": "A",
+                    "value": false
+                  }
+                ],
+                []
+              ]
+            }
+          ]
+        },
+        {
+          "conditions": {
+            "selfSwitch": "A"
+          },
+          "graphic": {
+            "sheet": "musicbox",
+            "direction": "up"
+          },
+          "directionFix": true
+        }
+      ]
+    }
+  ]
+}

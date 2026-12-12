@@ -1,0 +1,98 @@
+{
+  "format": "rccfrg.particles",
+  "version": 1,
+  "particles": [
+    {
+      "id": 1,
+      "name": "Искры",
+      "emitter": {
+        "rate": 14,
+        "burst": 0,
+        "duration": 0,
+        "maxParticles": 64,
+        "life": {
+          "min": 0.6,
+          "max": 1.2
+        },
+        "shape": "rect",
+        "width": 22,
+        "height": 4,
+        "offsetX": 0,
+        "offsetY": 0,
+        "angle": 270,
+        "spread": 18,
+        "speed": {
+          "min": 22,
+          "max": 48
+        },
+        "gravityX": 0,
+        "gravityY": -18,
+        "drag": 0.4,
+        "start": {
+          "size": 5,
+          "color": "#ffd27aff"
+        },
+        "key1": {
+          "enabled": true,
+          "at": 0.35,
+          "size": 4,
+          "color": "#ff9a40ff"
+        },
+        "end": {
+          "size": 1,
+          "color": "#ff401000"
+        },
+        "blend": "add",
+        "texture": "spark",
+        "space": "world",
+        "seed": 0
+      }
+    },
+    {
+      "id": 2,
+      "name": "Пыльца",
+      "emitter": {
+        "rate": 0,
+        "burst": 40,
+        "duration": 0,
+        "maxParticles": 64,
+        "life": {
+          "min": 1.2,
+          "max": 2.0
+        },
+        "shape": "circle",
+        "width": 18,
+        "height": 0,
+        "offsetX": 0,
+        "offsetY": -24,
+        "angle": 270,
+        "spread": 180,
+        "speed": {
+          "min": 12,
+          "max": 40
+        },
+        "gravityX": 0,
+        "gravityY": 8,
+        "drag": 0.8,
+        "start": {
+          "size": 6,
+          "color": "#fff3a0ff"
+        },
+        "key1": {
+          "enabled": true,
+          "at": 0.3,
+          "size": 5,
+          "color": "#ffd84aff"
+        },
+        "end": {
+          "size": 2,
+          "color": "#ffd84a00"
+        },
+        "blend": "add",
+        "texture": "softDot",
+        "space": "world",
+        "seed": 0
+      }
+    }
+  ]
+}

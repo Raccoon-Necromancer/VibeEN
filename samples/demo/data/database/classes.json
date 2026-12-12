@@ -1,0 +1,110 @@
+{
+  "format": "rccfrg.classes",
+  "version": 1,
+  "classes": [
+    {
+      "id": 1,
+      "name": "str:class.wanderer",
+      "exp": {
+        "base": 30,
+        "growth": 20
+      },
+      "params": {
+        "maxHp": {
+          "base": 120,
+          "growth": 18
+        },
+        "maxMp": {
+          "base": 20,
+          "growth": 4
+        },
+        "attack": {
+          "base": 12,
+          "growth": 2.5
+        },
+        "defense": {
+          "base": 10,
+          "growth": 2
+        },
+        "magicAttack": {
+          "base": 8,
+          "growth": 1.5
+        },
+        "magicDefense": {
+          "base": 8,
+          "growth": 1.5
+        },
+        "agility": {
+          "base": 11,
+          "growth": 1.5
+        },
+        "luck": {
+          "base": 10,
+          "growth": 1
+        }
+      },
+      "learnings": [
+        {
+          "level": 2,
+          "skill": 12
+        },
+        {
+          "level": 3,
+          "skill": 9
+        }
+      ]
+    },
+    {
+      "id": 2,
+      "name": "str:class.scamp",
+      "exp": {
+        "base": 25,
+        "growth": 15
+      },
+      "params": {
+        "maxHp": {
+          "base": 80,
+          "growth": 12
+        },
+        "maxMp": {
+          "base": 30,
+          "growth": 6
+        },
+        "attack": {
+          "base": 8,
+          "growth": 1.5
+        },
+        "defense": {
+          "base": 7,
+          "growth": 1
+        },
+        "magicAttack": {
+          "base": 12,
+          "growth": 2.5
+        },
+        "magicDefense": {
+          "base": 11,
+          "growth": 2
+        },
+        "agility": {
+          "base": 16,
+          "growth": 2.5
+        },
+        "luck": {
+          "base": 14,
+          "growth": 1.5
+        }
+      },
+      "learnings": [
+        {
+          "level": 2,
+          "skill": 7
+        },
+        {
+          "level": 3,
+          "skill": 8
+        }
+      ]
+    }
+  ]
+}

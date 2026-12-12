@@ -1,0 +1,27 @@
+{
+  "format": "rccfrg.project",
+  "version": 1,
+  "id": "meadow-demo",
+  "title": "str:game.title",
+  "language": "ru",
+  "tileSize": 48,
+  "filter": "pixel-art",
+  "start": { "map": "meadow", "x": 20, "y": 18, "direction": "down" },
+  "player": { "sheet": "hero" },
+  "font": "assets/fonts/Inter-Regular.ttf",
+  "windowSkin": "assets/system/window.meta.json",
+  "titleScreen": { "image": "assets/system/title.png", "music": "assets/audio/music/title.ogg" },
+  "sounds": {
+    "cursor": "assets/audio/sounds/cursor.ogg",
+    "ok": "assets/audio/sounds/ok.ogg",
+    "cancel": "assets/audio/sounds/cancel.ogg"
+  },
+  "plugins": [
+    "chatter",
+    { "id": "battle-reward", "params": { "bonusGold": 20 } },
+    "daynight-grade",
+    "camera"
+  ],
+  "icon": "assets/system/icon.png",
+  "build": { "author": "Raccoon RPG Forge" }
+}

@@ -1,0 +1,18 @@
+{
+  "format": "rccfrg.accessories",
+  "version": 1,
+  "accessories": [
+    {
+      "id": 1,
+      "name": "Желудёвый оберег",
+      "description": "Резной жёлудь на шнурке: приносит удачу. С соломенной шляпой и плащом из листьев — «Лесной наряд».",
+      "icon": 18,
+      "price": 35,
+      "slot": "accessory",
+      "params": {
+        "magicDefense": 1,
+        "luck": 2
+      }
+    }
+  ]
+}

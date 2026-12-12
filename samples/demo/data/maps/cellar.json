@@ -1,0 +1,159 @@
+{
+  "format": "rccfrg.map",
+  "version": 5,
+  "id": "cellar",
+  "name": "str:map.cellar",
+  "width": 9,
+  "height": 7,
+  "tilemaps": ["field", "house"],
+  "ambience": [
+    {
+      "file": "assets/audio/ambience/drip.wav",
+      "volume": 90
+    }
+  ],
+  "acoustics": {
+    "preset": "cave",
+    "music": false
+  },
+  "lighting": {
+    "mode": "indoor",
+    "ambient": "#4a4250",
+    "shadow": 0.6
+  },
+  "layers": [
+    { "name": "ground",
+      "tilesets": [{"tilemap": "field", "tileset": 1}], "tiles": [
+      64, 64, 64, 64, 64, 64, 64, 64, 64,
+      64, 64, 64, 64, 64, 64, 64, 64, 64,
+      64,  3,  3,  3,  4,  3,  3,  3, 64,
+      64,  3,  3,  3,  3,  3,  3,  3, 64,
+      64,  3,  3,  3,  3,  3,  3,  3, 64,
+      64,  3,  3,  3,  3,  3,  3,  3, 64,
+      64, 64, 64, 64, 64, 64, 64, 64, 64
+    ] },
+    { "name": "decor",
+      "tilesets": [{"tilemap": "field", "tileset": 1}, {"tilemap": "house", "tileset": 1}],
+      "shadowtiles": [{"tilemap": "field", "shadowtile": 4}, {"tilemap": "field", "shadowtile": 2}], "tiles": [
+      -1, -1, -1, -1, -1, -1, -1, -1, -1,
+      -1, -1, 4098, -1, -1, -1, 4098, -1, -1,
+      -1, -1, -1, -1, -1, -1, -1, 65664, -1,
+      -1, -1, -1, -1, -1, -1, -1, -1, -1,
+      -1, -1, -1, -1, -1, -1, -1, -1, -1,
+      -1, 65664, -1, -1, -1, -1, -1, 65728, -1,
+      -1, -1, -1, -1, -1, -1, -1, -1, -1
+    ] },
+    { "name": "items",
+      "anitiles": [{"tilemap": "house", "anitile": 2}], "tiles": [
+      -1, -1, -1, -1, -1, -1, -1, -1, -1,
+      -1, -1, -1, -1, -1, -1, -1, -1, -1,
+      -1, -1, -1, -1, -1, -1, -1, 65600, -1,
+      -1, -1, -1, -1, -1, -1, -1, -1, -1,
+      -1, -1, -1, -1, -1, -1, -1, -1, -1,
+      -1, -1, -1, -1, -1, -1, -1, -1, -1,
+      -1, -1, -1, -1, -1, -1, -1, -1, -1
+    ] }
+  ],
+  "events": [
+    {
+      "id": 1,
+      "name": "Лестница",
+      "x": 4,
+      "y": 2,
+      "pages": [
+        {
+          "trigger": "touch",
+          "priority": "below",
+          "commands": [
+            {
+              "cmd": "text",
+              "text": "str:cellar.ladder"
+            },
+            {
+              "cmd": "choice",
+              "options": [
+                "str:cellar.up",
+                "str:cellar.stay"
+              ],
+              "cancel": 1,
+              "branches": [
+                [
+                  {
+                    "cmd": "call-common",
+                    "id": 2
+                  },
+                  {
+                    "cmd": "transfer",
+                    "map": "house",
+                    "x": 9,
+                    "y": 4,
+                    "direction": "down"
+                  }
+                ],
+                []
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": 2,
+      "name": "Оклик Соседа",
+      "x": 1,
+      "y": 2,
+      "pages": [
+        {
+          "trigger": "autorun",
+          "priority": "below",
+          "commands": [
+            {
+              "cmd": "wait",
+              "frames": 20
+            },
+            {
+              "cmd": "play-sound",
+              "file": "assets/audio/sounds/neighbor-call.ogg",
+              "volume": 90,
+              "target": "cell",
+              "x": 4,
+              "y": 1,
+              "radius": 8
+            },
+            {
+              "cmd": "text",
+              "speaker": "str:npc.neighbor",
+              "text": "str:cellar.call"
+            },
+            {
+              "cmd": "self-switch",
+              "id": "A"
+            }
+          ]
+        },
+        {
+          "conditions": {
+            "selfSwitch": "A"
+          },
+          "priority": "below"
+        }
+      ]
+    },
+    {
+      "id": 3,
+      "name": "Банки",
+      "x": 2,
+      "y": 1,
+      "pages": [
+        {
+          "commands": [
+            {
+              "cmd": "text",
+              "text": "str:cellar.jars"
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

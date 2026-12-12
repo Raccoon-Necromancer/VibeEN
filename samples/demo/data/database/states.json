@@ -1,0 +1,96 @@
+{
+  "format": "rccfrg.states",
+  "version": 1,
+  "states": [
+    {
+      "id": 1,
+      "name": "str:state.ko",
+      "icon": 11,
+      "priority": 100,
+      "restriction": "cannot-act"
+    },
+    {
+      "id": 2,
+      "name": "str:state.poison",
+      "icon": 12,
+      "priority": 60,
+      "turns": {
+        "min": 4,
+        "max": 6
+      },
+      "removeBySteps": 100,
+      "slip": {
+        "hp": -10
+      },
+      "messages": {
+        "inflicted": "str:state.poison.on",
+        "removed": "str:state.poison.off"
+      }
+    },
+    {
+      "id": 3,
+      "name": "str:state.sleep",
+      "icon": 13,
+      "priority": 70,
+      "restriction": "cannot-act",
+      "removeAtBattleEnd": true,
+      "turns": {
+        "min": 2,
+        "max": 3
+      },
+      "removeByDamage": 100,
+      "traits": [
+        {
+          "type": "evasion",
+          "value": -100
+        }
+      ],
+      "messages": {
+        "inflicted": "str:state.sleep.on",
+        "persist": "str:state.sleep.persist",
+        "removed": "str:state.sleep.off"
+      }
+    },
+    {
+      "id": 4,
+      "name": "str:state.stun",
+      "icon": 14,
+      "priority": 80,
+      "restriction": "cannot-act",
+      "removeAtBattleEnd": true,
+      "turns": {
+        "min": 1
+      },
+      "messages": {
+        "inflicted": "str:state.stun.on",
+        "persist": "str:state.stun.persist",
+        "removed": "str:state.stun.off"
+      }
+    },
+    {
+      "id": 5,
+      "name": "str:state.cheer",
+      "icon": 15,
+      "priority": 40,
+      "removeAtBattleEnd": true,
+      "turns": {
+        "min": 3
+      },
+      "traits": [
+        {
+          "type": "initiative",
+          "value": 6
+        },
+        {
+          "type": "param-rate",
+          "param": "attack",
+          "percent": 120
+        }
+      ],
+      "messages": {
+        "inflicted": "str:state.cheer.on",
+        "removed": "str:state.cheer.off"
+      }
+    }
+  ]
+}

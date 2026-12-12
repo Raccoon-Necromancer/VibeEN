@@ -1,0 +1,45 @@
+{
+  "format": "rccfrg.plugin",
+  "version": 2,
+  "id": "battle-reward",
+  "name": "Награда за бой",
+  "description": "Победа без потерь (никто в партии не выбыл) — золото сверх награды боя; каждый побеждённый враг — +1 к переменной «Побеждено врагов» (её называет Летописец); после победы без потерь — золотая вспышка и пыльца над героем. Пример событий боя battleEnd и enemyKilled, разрешений, зависимости от «Болтовни» и нужной возможности «Бой».",
+  "pluginVersion": "1.2.0",
+  "author": "Raccoon RPG Forge",
+  "api": 7,
+  "engine": ">=0.1",
+  "main": "main.js",
+  "features": [
+    "battle"
+  ],
+  "requires": [
+    {
+      "id": "chatter",
+      "version": ">=2.0"
+    }
+  ],
+  "permissions": [
+    "battle",
+    "inventory",
+    "screen",
+    "state"
+  ],
+  "params": [
+    {
+      "id": "bonusGold",
+      "type": "int",
+      "default": 10,
+      "min": 0,
+      "max": 9999,
+      "label": "Золото за победу без потерь",
+      "description": "Сколько золота добавить, если в бою никто из партии не выбыл."
+    },
+    {
+      "id": "defeatedVariable",
+      "type": "variable",
+      "default": 7,
+      "label": "Переменная «Побеждено врагов»",
+      "description": "Сюда плагин прибавляет 1 за каждого врага, побеждённого в бою (событие enemyKilled)."
+    }
+  ]
+}

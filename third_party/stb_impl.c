@@ -1,0 +1,6 @@
+/* Единица трансляции с реализацией stb_image (загрузка PNG) и stb_image_write (снимки кадра). */
+#define STB_IMAGE_IMPLEMENTATION
+#define STBI_ONLY_PNG
+#define STB_IMAGE_WRITE_IMPLEMENTATION
+#include <stb_image.h>
+#include <stb_image_write.h>

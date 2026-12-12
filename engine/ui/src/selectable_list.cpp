@@ -1,0 +1,150 @@
+#include <rccfrg/ui/selectable_list.hpp>
+
+#include <rccfrg/input/input.hpp>
+
+#include <algorithm>
+#include <cmath>
+
+namespace rccfrg::ui {
+
+using input::Action;
+
+void SelectableList::setCount(int count) {
+    m_count = std::max(0, count);
+    if (m_count == 0) {
+        m_index = -1;
+    } else {
+        m_index = std::clamp(m_index < 0 ? 0 : m_index, 0, m_count - 1);
+    }
+    m_top = std::clamp(m_top, 0, maxTopRow());
+}
+
+void SelectableList::setColumns(int columns) {
+    m_columns = std::max(1, columns);
+    setCount(m_count);
+}
+
+void SelectableList::setVisibleRows(int rows) {
+    const int visible = std::max(1, rows);
+    const bool changed = visible != m_visibleRows;
+    m_visibleRows = visible;
+    m_top = std::clamp(m_top, 0, maxTopRow());
+    if (changed) {
+        ensureVisible();
+    }
+}
+
+void SelectableList::setIndex(int index) {
+    if (m_count == 0) {
+        m_index = -1;
+        return;
+    }
+    m_index = std::clamp(index, 0, m_count - 1);
+    ensureVisible();
+}
+
+void SelectableList::restoreIndex(int index) {
+    m_index = m_count == 0 ? -1 : std::clamp(index, 0, m_count - 1);
+}
+
+void SelectableList::setTopRow(int row) {
+    m_top = std::clamp(row, 0, maxTopRow());
+}
+
+int SelectableList::maxTopRow() const noexcept {
+    return std::max(0, rows() - m_visibleRows);
+}
+
+void SelectableList::ensureVisible() {
+    if (m_index < 0) {
+        return;
+    }
+    const int row = m_index / m_columns;
+    if (row < m_top) {
+        m_top = row;
+    } else if (row >= m_top + m_visibleRows) {
+        m_top = row - m_visibleRows + 1;
+    }
+    m_top = std::clamp(m_top, 0, maxTopRow());
+}
+
+bool SelectableList::moveTo(int index) {
+    if (m_count == 0) {
+        return false;
+    }
+    index = std::clamp(index, 0, m_count - 1);
+    if (index == m_index) {
+        return false;
+    }
+    m_index = index;
+    ensureVisible();
+    return true;
+}
+
+std::optional<render::RectF> SelectableList::itemRect(const ListGeometry& geometry, int index) const {
+    if (index < 0 || index >= m_count) {
+        return std::nullopt;
+    }
+    const int row = index / m_columns - m_top;
+    if (row < 0 || row >= m_visibleRows) {
+        return std::nullopt;
+    }
+    const int column = index % m_columns;
+    const render::RectF& c = geometry.content;
+    const float columnWidth = c.width / static_cast<float>(m_columns);
+    const float left = std::round(c.x + columnWidth * static_cast<float>(column));
+    const float right = std::round(c.x + columnWidth * static_cast<float>(column + 1));
+    const float top = std::round(c.y + geometry.rowHeight * static_cast<float>(row));
+    return render::RectF{left, top, right - left, std::round(geometry.rowHeight)};
+}
+
+ListResult SelectableList::update(const input::Input& in, bool focused) {
+    ListResult result;
+    if (!focused) {
+        return result;
+    }
+    if (m_count > 0) {
+        const int before = m_index;
+        if (in.isRepeated(Action::Down)) {
+            const int next = m_index + m_columns;
+            if (next < m_count) {
+                moveTo(next);
+            } else if (m_index / m_columns < rows() - 1) {
+                moveTo(m_count - 1); // под курсором пусто в неполной последней строке
+            } else if (in.isTriggered(Action::Down)) {
+                moveTo(m_index % m_columns); // с последней строки — на первую
+            }
+        } else if (in.isRepeated(Action::Up)) {
+            const int previous = m_index - m_columns;
+            if (previous >= 0) {
+                moveTo(previous);
+            } else if (in.isTriggered(Action::Up)) {
+                // С первой строки — на последнюю (в той же колонке, если она там есть).
+                const int column = m_index % m_columns;
+                const int lastRow = rows() - 1;
+                moveTo(std::min(m_count - 1, lastRow * m_columns + column));
+            }
+        }
+        if (m_columns > 1) {
+            if (in.isRepeated(Action::Right) && m_index % m_columns < m_columns - 1 && m_index + 1 < m_count) {
+                moveTo(m_index + 1);
+            } else if (in.isRepeated(Action::Left) && m_index % m_columns > 0) {
+                moveTo(m_index - 1);
+            }
+        }
+        result.moved = m_index != before;
+    }
+    if (in.isTriggered(Action::PageDown)) {
+        result.event = ListEvent::PageDown;
+    } else if (in.isTriggered(Action::PageUp)) {
+        result.event = ListEvent::PageUp;
+    }
+    if (in.isTriggered(Action::Ok) && m_count > 0) {
+        result.event = ListEvent::Ok;
+    } else if (in.isTriggered(Action::Cancel)) {
+        result.event = ListEvent::Cancel;
+    }
+    return result;
+}
+
+} // namespace rccfrg::ui

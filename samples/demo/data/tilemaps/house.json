@@ -1,0 +1,65 @@
+{
+  "format": "rccfrg.tilemap",
+  "version": 2,
+  "id": "house",
+  "name": "Дом",
+  "images": [
+    { "path": "assets/tilesets/interior.png" },
+    { "path": "assets/tilesets/field.png", "margin": 1, "spacing": 2 }
+  ],
+  "tilesets": [
+    {
+      "id": 1,
+      "name": "Интерьер",
+      "columns": 4,
+      "rows": 3,
+      "cells": [
+        { "at": [0, 0], "src": [0, 0, 2], "passage": "blocked" },
+        { "at": [1, 0], "src": [0, 1, 2], "passage": "blocked" },
+        { "at": [2, 0], "src": [0, 2, 2], "passage": "blocked" },
+        { "at": [3, 0], "src": [0, 3, 2], "passage": "blocked" },
+        { "at": [0, 1], "src": [1, 1, 3], "passage": "blocked" },
+        { "at": [1, 1], "src": [1, 2, 3], "passage": "blocked" },
+        { "at": [2, 1], "src": [1, 3, 3], "passage": "blocked" },
+        { "at": [3, 1], "src": [1, 5, 3], "passage": "blocked" },
+        { "at": [0, 2], "src": [1, 4, 3] },
+        { "at": [1, 2], "src": [1, 0, 3] }
+      ]
+    }
+  ],
+  "autotiles": { "columns": 8, "rows": 1, "items": [] },
+  "anitiles": {
+    "columns": 8,
+    "rows": 1,
+    "items": [
+      {
+        "id": 1,
+        "at": [0, 0],
+        "name": "Камин",
+        "frameTime": 9,
+        "passage": "blocked",
+        "light": { "radius": 224, "color": "#ffa850", "intensity": 1.3, "flicker": 0.3, "offsetY": 10 },
+        "frames": [
+          [0, 0, 0],
+          [0, 1, 0],
+          [0, 2, 0],
+          [0, 3, 0]
+        ]
+      },
+      {
+        "id": 2,
+        "at": [1, 0],
+        "name": "Свеча",
+        "frameTime": 12,
+        "passage": "blocked",
+        "light": { "radius": 128, "color": "#ffd488", "flicker": 0.2, "offsetX": 12, "offsetY": -18 },
+        "frames": [
+          [0, 0, 1],
+          [0, 1, 1],
+          [0, 2, 1],
+          [0, 3, 1]
+        ]
+      }
+    ]
+  }
+}
