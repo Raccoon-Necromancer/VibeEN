@@ -49,6 +49,9 @@ struct VirtualGamepadScreen {
 // движок, а не шрифт проекта). Ячейки — по порядку PadArt.
 enum class PadArt { Disc, Ring, Check, Cross, Dash, Menu, Plus, ArrowUp, ArrowRight, ArrowDown, ArrowLeft, Count };
 [[nodiscard]] render::Image makeVirtualGamepadArt(int cell);
+// Расстояние со знаком до значка art в точке (x, y) — доли ячейки −1…1, y вниз; внутри — меньше нуля. Те же значки
+// рисуют подсказки кнопок экранного геймпада (button_prompts.hpp, M16e).
+[[nodiscard]] double padArtDistance(PadArt art, double x, double y);
 
 class VirtualGamepad {
 public:

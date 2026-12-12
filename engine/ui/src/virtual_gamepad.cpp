@@ -144,6 +144,10 @@ constexpr render::Color kAccent{1.0f, 0.84f, 0.37f, 1.0f};
 
 } // namespace
 
+double padArtDistance(PadArt art, double x, double y) {
+    return artDistance(art, {x, y});
+}
+
 input::PadCircle defaultPadCircle(const VirtualGamepadScreen& screen, const data::VirtualGamepadSettings& settings,
                                   PadElement element) {
     const Bounds area = usable(screen);
