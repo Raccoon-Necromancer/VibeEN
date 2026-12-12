@@ -3,8 +3,10 @@
 
 #include "screen_base.hpp"
 
+#include <rccfrg/core/event_bus.hpp>
 #include <rccfrg/core/log.hpp>
 #include <rccfrg/data/controls.hpp>
+#include <rccfrg/gameplay/events.hpp>
 #include <rccfrg/input/input.hpp>
 #include <rccfrg/ui/name_input.hpp>
 
@@ -439,6 +441,7 @@ private:
         // Имя как в базе данных — не своё: оно и дальше идёт за переводом строк.
         screen.env().state.setActorName(m_command.actor, name == defaultName(screen) ? std::string() : name);
         RCCFRG_LOG_INFO("ui", "Ввод имени: персонаж %d — «%s»", m_command.actor, name.c_str());
+        core::events().enqueue(gameplay::TextEntered{m_command.actor, name}); // плагинам — на этом шаге игры (M16d)
         finish(screen);
     }
 

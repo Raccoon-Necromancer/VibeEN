@@ -13,7 +13,7 @@
 //   5 — M14b: выключатели возможностей features (enabled, list), поле манифеста "features";
 //   6 — M15: звук audio (музыка, фон, джинглы, звуки), разрешение audio, события musicChanged и jingleEnded;
 //   7 — M16: ввод input (действия — встроенные и свои из поля манифеста "actions", долгое нажатие, последнее
-//       устройство), событие deviceChanged, снимок кадра screen.screenshot; возможность inputRecording.
+//       устройство), события deviceChanged и textEntered, снимок кадра screen.screenshot; возможность inputRecording.
 // Функции возможности, выключенной в проекте (частицы, погода, эффекты экрана, свет, часы, шейдеры), у плагина
 // любого уровня ничего не делают и возвращают undefined; предупреждение — в логе, один раз на функцию.
 // Функция, которой не хватает разрешения из "permissions" манифеста, пишет ошибку в лог и
@@ -190,6 +190,10 @@ declare module "rccfrg" {
          * игрок взялся за другое устройство. @since API 7
          */
         on(name: "deviceChanged", handler: (info: { device: "keyboard" | "gamepad" | "touch" }) => void): void;
+        /**
+         * Игрок ввёл имя на экране «Ввод имени» (команда события) и нажал «Готово»: персонаж и имя. @since API 7
+         */
+        on(name: "textEntered", handler: (info: { actorId: number; text: string }) => void): void;
         /**
          * Своё событие плагина: имя с точкой, "<ID плагина>.<имя>" (events.emit). Обработчик получает копию
          * значения. @since API 3

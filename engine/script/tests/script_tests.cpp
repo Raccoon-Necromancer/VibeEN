@@ -579,6 +579,7 @@ TEST_CASE("Плагин уровня 7: input — свои действия и �
         import { commands, input, screen, events } from "rccfrg";
         let devices = [];
         events.on("deviceChanged", (info) => devices.push(info.device));
+        events.on("textEntered", (info) => devices.push(info.actorId + ":" + info.text));
         commands.register("camera.state", () => [input.pressed("snap"), input.triggered("camera.snap"),
             input.longPressed("snap"), input.pressed("ok"), input.triggered("pageUp"), input.lastDevice()].join(","));
         commands.register("camera.shoot", () => { if (input.triggered("snap")) screen.screenshot(); return ""; });
@@ -617,7 +618,8 @@ TEST_CASE("Плагин уровня 7: input — свои действия и �
     // Событие deviceChanged — с шины, как остальные события движка.
     core::events().publish(gameplay::DeviceChanged{"gamepad"});
     core::events().publish(gameplay::DeviceChanged{"touch"});
-    CHECK(f.run("camera.devices") == "gamepad,touch");
+    core::events().publish(gameplay::TextEntered{1, "Аня"}); // «Ввод имени» принят
+    CHECK(f.run("camera.devices") == "gamepad,touch,1:Аня");
 
     // Без ввода — ничего не нажато, устройство — клавиатура; без разрешения screen снимка нет.
     f.engine.setInput(nullptr, actions);

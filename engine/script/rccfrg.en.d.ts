@@ -13,7 +13,8 @@
 //   5 — M14b: feature switches features (enabled, list), the "features" manifest field;
 //   6 — M15: sound audio (music, ambience, jingles, sounds), the audio permission, events musicChanged and jingleEnded;
 //   7 — M16: input (actions — built-in ones and the plugin's own from the manifest field "actions", long press, the
-//       last device), the deviceChanged event, frame screenshot screen.screenshot; the inputRecording feature.
+//       last device), the deviceChanged and textEntered events, frame screenshot screen.screenshot; the inputRecording
+//       feature.
 // Functions of a feature switched off in the project (particles, weather, screen effects, lights, the clock, shaders)
 // do nothing and return undefined for a plugin of any level; a warning goes to the log once per function.
 // A function that lacks a permission from the manifest's "permissions" writes an error to the log and
@@ -191,6 +192,11 @@ declare module "rccfrg" {
          * player picked up another device. @since API 7
          */
         on(name: "deviceChanged", handler: (info: { device: "keyboard" | "gamepad" | "touch" }) => void): void;
+        /**
+         * The player entered a name on the "Name input" screen (an event command) and chose "Done": actor and name.
+         * @since API 7
+         */
+        on(name: "textEntered", handler: (info: { actorId: number; text: string }) => void): void;
         /**
          * A plugin's own event: a dotted name, "<plugin ID>.<name>" (events.emit). The handler gets a copy of the
          * value. @since API 3

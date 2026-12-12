@@ -154,6 +154,15 @@ struct DeviceChanged {
 };
 RCCFRG_REFLECT(DeviceChanged, core::since(7), core::hint("сменилось последнее устройство ввода"), RCCFRG_FIELD(device))
 
+// Игрок ввёл текст (M16d): экран «Ввод имени» принят — персонаж и новое имя. Ставит экран на шаге игры, где игрок
+// нажал «Готово».
+struct TextEntered {
+    int actorId = 0;
+    std::string text;
+};
+RCCFRG_REFLECT(TextEntered, core::since(7), core::hint("игрок ввёл имя персонажа («Ввод имени»)"),
+               RCCFRG_FIELD(actorId), RCCFRG_FIELD(text))
+
 // Бой просит звук или музыку (команды боевых событий): играет экран боя, подписавшись. Только внутри движка.
 struct BattleSound {
     data::PlaySoundCommand command;

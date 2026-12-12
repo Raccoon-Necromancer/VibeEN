@@ -9,7 +9,7 @@
 namespace rccfrg::gameplay {
 
 std::span<const core::TypeInfo* const> engineEvents() {
-    static const std::array<const core::TypeInfo*, 24> kEvents = {
+    static const std::array<const core::TypeInfo*, 25> kEvents = {
         &core::typeInfo<FrameInfo>(),
         &core::typeInfo<MapEntered>(),
         &core::typeInfo<MapLeft>(),
@@ -34,6 +34,7 @@ std::span<const core::TypeInfo* const> engineEvents() {
         &core::typeInfo<BattleSound>(),
         &core::typeInfo<BattleMusic>(),
         &core::typeInfo<DeviceChanged>(), // M16d
+        &core::typeInfo<TextEntered>(), // M16d
     };
     return kEvents;
 }
